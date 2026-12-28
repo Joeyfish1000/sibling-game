@@ -2,7 +2,20 @@
 
 // Order matters: phones send the position number. Keep 8, or change EMOTE_COUNT in src/game.js
 export const EMOTES = ["😂", "🤯", "💀", "🧢", "👏", "❤️", "😭", "🤥"];
-export const FACES = ["😎", "🤠", "👽", "🤖", "👑", "🦖", "🐸", "🦄", "🐙", "🍕", "🔥", "👻"];
+// Names offered on the join screen. An "Other" button is added automatically.
+export const NAMES = ["Cai", "Jess", "Kayla", "Hailey", "Riley", "Seth", "Lauren"];
+
+// Emoji a player can pick as their icon. Add or remove any you like.
+export const FACES = [
+  "😎", "🤠", "🥳", "🤓", "😈", "🤡", "😴", "🥶", "🤑", "😇", "🤪", "🫠", "😤",
+  "🥸", "🤖", "👽", "👾", "👻", "💀", "🎃", "👑", "🥷", "🧙", "🧛", "🧟", "🧜",
+  "🧚", "🦸", "🐶", "🐱", "🐭", "🐹", "🐰", "🦊", "🐻", "🐼", "🐨", "🐯", "🦁",
+  "🐮", "🐷", "🐸", "🐵", "🐔", "🐧", "🦆", "🦉", "🦇", "🐺", "🐴", "🦄", "🐝",
+  "🦋", "🐌", "🐞", "🐢", "🐍", "🦖", "🦕", "🐙", "🦑", "🦀", "🐡", "🐬", "🐳",
+  "🦈", "🐊", "🦥", "🦦", "🦔", "🍕", "🍔", "🌮", "🍟", "🌭", "🍩", "🍪", "🍦",
+  "🍉", "🍓", "🍌", "🥑", "🌶", "🥨", "🧋", "⚽", "🏀", "🏈", "🎮", "🎸", "🎧",
+  "🎨", "🚀", "🛸", "🚗", "🔥", "⚡", "🌈", "🌙", "🌻", "🌵", "💎", "💩", "🧠",
+];
 export const LETTERS = "ABCDEF";
 export const TYPE_NAMES = {
   slide: "Plain slide", story: "Story + BS buzzer", vote: "Truth or BS vote", choice: "Multiple choice",

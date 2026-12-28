@@ -1,27 +1,58 @@
 // What your siblings see on their phones.
-import { h, connect, store, clock, stayAwake, EMOTES, FACES, LETTERS } from "./common.js";
+import { h, connect, store, clock, stayAwake, EMOTES, FACES, NAMES, LETTERS } from "./common.js";
 
 const app = document.getElementById("app");
 let send;
 let lastKey = "";          // skips redraws that would interrupt typing
 let face = FACES[Math.floor(Math.random() * FACES.length)];
 let awake = false;
+let who = store.get("name") ?? "";                 // name picked or typed so far
+let other = who !== "" && !NAMES.includes(who);    // true = typing a name instead of tapping one
+let onTaken = () => {};                            // refreshes the name buttons
+let taken = [];                                    // names already playing on another phone
 
 function joinScreen({ title, locked }) {
   lastKey = "";
-  const name = h("input.field", { maxlength: 14, placeholder: "Your name", "aria-label": "Your name", autocomplete: "given-name", value: store.get("name") ?? "" });
-  const faces = h("div.faces", {}, FACES.map((f) =>
+  const typed = h("input.field", { maxlength: 14, placeholder: "Type your name", "aria-label": "Your name", autocomplete: "given-name",
+    value: other ? who : "", oninput: (e) => { who = e.target.value.trim(); refresh(); } });
+  const names = h("div.names", { role: "group", "aria-label": "Who are you?" });
+  const join = h("button.btn");
+
+  const refresh = () => {
+    join.textContent = who ? `Join as ${who} ${face}` : "Pick your name";
+    join.disabled = !who;
+  };
+  // Redrawn when someone else claims a name, without touching what you've typed
+  const drawNames = () => {
+    if (!other && taken.includes(who.toLowerCase())) who = "";
+    const button = (label, pressed, isTaken, pick) => h("button", { type: "button", disabled: isTaken, "aria-pressed": String(pressed),
+      onclick: () => { pick(); typed.hidden = !other; drawNames(); if (other) typed.focus(); } }, label);
+    names.replaceChildren(
+      ...NAMES.map((n) => button(n, !other && who === n, taken.includes(n.toLowerCase()), () => { other = false; who = n; })),
+      button("Other", other, false, () => { other = true; who = typed.value.trim(); }));
+    refresh();
+  };
+  const faces = h("div.faces", { role: "group", "aria-label": "Pick your emoji" }, FACES.map((f) =>
     h("button", { type: "button", "aria-label": `Pick ${f}`, "aria-pressed": String(f === face), onclick: (e) => {
       face = f;
       for (const b of faces.children) b.setAttribute("aria-pressed", String(b === e.currentTarget));
+      refresh();
     } }, f)));
+
+  typed.hidden = !other;
+  drawNames();
+  onTaken = drawNames;
   app.replaceChildren(h("form.join", { onsubmit: (e) => {
     e.preventDefault();
-    store.set("name", name.value.trim());
-    send({ t: "join", name: name.value, emoji: face });
+    if (!who) return;
+    store.set("name", who);
+    send({ t: "join", name: who, emoji: face });
   } },
-    h("h1", {}, title), name, faces, h("button.btn", {}, "Join the game"),
+    h("h1", {}, title), h("h2", {}, "Who are you?"), names, typed, h("h2", {}, "Pick your emoji"), faces, join,
     h("p.error", { id: "error", role: "alert" }, locked ? "The game is locked. Use the same name to get back in." : "")));
+  // Scroll the grid so the current pick is visible
+  const current = faces.querySelector("[aria-pressed=true]");
+  faces.scrollTop = current.offsetTop - faces.offsetTop - faces.clientHeight / 2 + current.clientHeight / 2;
 }
 
 // ---------- one function per kind of slide ----------
@@ -129,6 +160,7 @@ function draw(s) {
 send = connect(
   () => ({ role: "player", pid: store.get("pid"), key: store.get("key") }),
   (m) => {
+    if (m.t === "taken") { taken = m.names; if (app.querySelector(".join")) onTaken(); }
     if (m.t === "needJoin") joinScreen(m);
     if (m.t === "you") { store.set("pid", m.pid); store.set("key", m.key); }
     if (m.t === "joinError") { const el = document.getElementById("error"); if (el) el.textContent = m.error; }

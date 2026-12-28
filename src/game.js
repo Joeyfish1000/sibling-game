@@ -229,8 +229,11 @@ export class GameRoom extends DurableObject {
     } else {
       // A returning phone proves who it is with the private key from when it joined
       const player = Object.hasOwn(this.game.players, m.pid ?? "") ? this.game.players[m.pid] : null;
-      if (!player || player.key !== m.key)
-        return this.send(ws, { t: "needJoin", title: this.title, locked: this.game.locked });
+      if (!player || player.key !== m.key) {
+        this.send(ws, { t: "needJoin", title: this.title, locked: this.game.locked });
+        const online = this.online();
+        return this.send(ws, { t: "taken", names: Object.keys(this.game.players).filter((id) => online.has(id)).map((id) => this.game.players[id].name.toLowerCase()) });
+      }
       ws.serializeAttachment({ role: "player", pid: m.pid });
     }
     this.sync();
@@ -525,9 +528,12 @@ export class GameRoom extends DurableObject {
       deck: this.deck.map((s) => ({ id: s.id, title: s.title, type: s.type, done: g.rounds[s.id]?.status === "revealed" })),
     };
 
+    // Phones still on the join screen only learn which names are in use
+    const taken = { t: "taken", names: players.filter((p) => p.online).map((p) => p.name.toLowerCase()) };
     for (const ws of this.ctx.getWebSockets()) {
       if (ws === except) continue;
       const { role, pid } = ws.deserializeAttachment();
+      if (role === "none") this.send(ws, taken);
       if (role === "tv") this.send(ws, tv);
       if (role === "remote") this.send(ws, remote);
       if (role === "player" && g.players[pid]) {
