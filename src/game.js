@@ -178,7 +178,7 @@ export class GameRoom extends DurableObject {
   }
 
   async login(request) {
-    if (!this.env.HOST_PIN) return json({ error: "No HOST_PIN yet. Run: npx wrangler secret put HOST_PIN" }, 503);
+    if (!this.env.HOST_PIN) return json({ error: "No PIN set yet. In Cloudflare: sibling-game, Settings, Variables and Secrets, add a Secret named HOST_PIN." }, 503);
     const ip = request.headers.get("cf-connecting-ip") ?? "local";
     const now = Date.now();
     // 10 wrong tries per 10 minutes. Devices already logged in are not affected.
@@ -283,6 +283,11 @@ export class GameRoom extends DurableObject {
       round.buzz = pid; // messages are handled one at a time, so the first one in truly wins
       return this.sync();
     }
+    // Once someone calls BS, everyone else can back them up for smaller stakes
+    if (m.t === "joinCall" && slide.type === "story" && round.buzz && round.buzz !== pid) {
+      round.joins = { ...round.joins, [pid]: true };
+      return this.sync();
+    }
     if (m.t === "answer" && ANSWERED_TYPES.includes(slide.type)) {
       if (round.deadline && Date.now() > round.deadline + TIMER_GRACE_MS) return;
       const value = this.checkAnswer(slide, m.v);
@@ -329,6 +334,13 @@ export class GameRoom extends DurableObject {
         delete g.rounds[g.slideId];
         this.show(g.slideId);
         break;
+      case "verdict": { // you rule TRUE or BS from the remote; works again after the reveal to fix a mis-tap
+        const round = this.round(), slide = this.slide();
+        if (g.phase !== "live" || !round || m.slide !== slide.id || !["story", "vote"].includes(slide.type)) return;
+        round.lie = !!m.lie;
+        this.reveal();
+        break;
+      }
       case "scores": g.showScores = !g.showScores; break;
       case "emotes": g.emotes = !g.emotes; break;
       case "lock": g.locked = !g.locked; break;
@@ -346,7 +358,8 @@ export class GameRoom extends DurableObject {
         for (const round of Object.values(g.rounds)) {
           delete round.answers[m.pid];
           delete round.results[m.pid];
-          if (round.buzz === m.pid && round.status === "open") round.buzz = null;
+          if (round.joins) delete round.joins[m.pid];
+          if (round.buzz === m.pid && round.status === "open") { round.buzz = null; round.joins = {}; }
         }
         for (const ws of this.ctx.getWebSockets()) {
           if (ws.deserializeAttachment().pid !== m.pid) continue;
@@ -382,18 +395,23 @@ export class GameRoom extends DurableObject {
       status: "open",  // open → revealed
       answers: {},     // playerId → answer
       buzz: null,      // playerId of whoever called BS first
+      joins: {},       // playerId → true for everyone who backed up the call
+      lie: null,       // your ruling from the remote; null = use what the editor says
       results: {},     // playerId → { ok, delta }
       shuffle: slide.type === "order" ? shuffled(slide.items.length) : null,
       deadline: slide.seconds && ANSWERED_TYPES.includes(slide.type) ? Date.now() + slide.seconds * 1000 : 0,
     };
   }
 
+  // Was it BS? Your live ruling beats what was set in the editor
+  isLie(slide, round) { return round?.lie ?? !!slide.lie; }
+
   // Will the next press reveal something, or move on?
   needsReveal() {
     const slide = this.slide(), round = this.round();
     if (!slide || !round || round.status === "revealed") return false;
     // A true story nobody challenged just moves on
-    return ANSWERED_TYPES.includes(slide.type) || (slide.type === "story" && (slide.lie || !!round.buzz));
+    return ANSWERED_TYPES.includes(slide.type) || (slide.type === "story" && (this.isLie(slide, round) || !!round.buzz));
   }
 
   next() {
@@ -414,12 +432,17 @@ export class GameRoom extends DurableObject {
     const slide = this.slide(), round = this.round(), pts = slide.points;
     const give = (pid, ok, delta) => { round.results[pid] = { ok, delta }; };
     const entries = Object.entries(round.answers);
+    const lie = this.isLie(slide, round);
+    round.results = {}; // start clean, so changing a ruling re-scores properly
 
-    if (slide.type === "story" && round.buzz)
-      give(round.buzz, slide.lie, slide.lie ? pts : -Math.round(pts / 2)); // a false alarm costs half
+    if (slide.type === "story" && round.buzz) {
+      give(round.buzz, lie, lie ? pts : -Math.round(pts / 2)); // caller: full points, or lose half
+      for (const pid of Object.keys(round.joins ?? {}))
+        give(pid, lie, lie ? Math.round(pts / 2) : -Math.round(pts / 4)); // joined in: half points, or lose a quarter
+    }
 
     if (slide.type === "vote")
-      for (const [pid, v] of entries) { const ok = v === (slide.lie ? "bs" : "truth"); give(pid, ok, ok ? pts : 0); }
+      for (const [pid, v] of entries) { const ok = v === (lie ? "bs" : "truth"); give(pid, ok, ok ? pts : 0); }
 
     if (slide.type === "choice")
       for (const [pid, v] of entries) give(pid, v === slide.correct, v === slide.correct ? pts : 0);
@@ -461,9 +484,9 @@ export class GameRoom extends DurableObject {
   }
 
   // The answer written out in words
-  answerText(slide) {
+  answerText(slide, round) {
     switch (slide.type) {
-      case "story": case "vote": return slide.lie ? "BS!" : "TRUE";
+      case "story": case "vote": return this.isLie(slide, round) ? "BS!" : "TRUE";
       case "choice": return slide.options[slide.correct] ?? "";
       case "text": return slide.accept[0] ?? "";
       case "number": return String(slide.number);
@@ -491,7 +514,7 @@ export class GameRoom extends DurableObject {
     const players = Object.entries(g.players)
       .map(([id, p]) => ({
         id, name: p.name, emoji: p.emoji, score: this.score(id), online: online.has(id),
-        answered: !!live && (Object.hasOwn(round.answers, id) || round.buzz === id),
+        answered: !!live && (Object.hasOwn(round.answers, id) || round.buzz === id || !!round.joins?.[id]),
         result: revealed ? round.results[id] ?? null : null,
       }))
       .sort((a, b) => b.score - a.score);
@@ -503,14 +526,15 @@ export class GameRoom extends DurableObject {
       msLeft: live && round.deadline && !revealed ? Math.max(0, round.deadline - Date.now()) : null,
       status: live ? round.status : null,
       buzz: live && round.buzz ? { id: round.buzz, name: g.players[round.buzz]?.name ?? "Someone", emoji: g.players[round.buzz]?.emoji ?? "🙂" } : null,
+      joins: live ? Object.keys(round.joins ?? {}) : [], // ids of everyone who backed up the call
       slide: live ? {
         id: slide.id, type: slide.type, title: slide.title, text: slide.text, photo: slide.photo, full: slide.full, points: slide.points,
         options: slide.options,
         items: slide.type === "order" ? round.shuffle.map((i) => slide.items[i]).filter((x) => x !== undefined) : undefined,
       } : null,
       reveal: revealed ? {
-        answer: this.answerText(slide), text: slide.reveal, photo: slide.revealPhoto,
-        lie: slide.lie, correct: slide.correct, items: slide.items,
+        answer: this.answerText(slide, round), text: slide.reveal, photo: slide.revealPhoto,
+        lie: this.isLie(slide, round), correct: slide.correct, items: slide.items,
       } : null,
     };
     const answerList = () => live ? Object.entries(round.answers).map(([id, v]) => ({
@@ -523,7 +547,7 @@ export class GameRoom extends DurableObject {
     const following = g.phase === "lobby" ? this.deck[0] : this.deck[this.index() + 1];
     const remote = {
       ...tv, answers: answerList(), willReveal: this.needsReveal(),
-      secret: live ? { answer: this.answerText(slide), reveal: slide.reveal, notes: slide.notes } : null,
+      secret: live ? { answer: this.answerText(slide, round), reveal: slide.reveal, notes: slide.notes, lie: this.isLie(slide, round) } : null,
       upNext: following ? { title: following.title, type: following.type } : null,
       deck: this.deck.map((s) => ({ id: s.id, title: s.title, type: s.type, done: g.rounds[s.id]?.status === "revealed" })),
     };

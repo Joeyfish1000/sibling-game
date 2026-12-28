@@ -58,9 +58,13 @@ function joinScreen({ title, locked }) {
 // ---------- one function per kind of slide ----------
 
 function buzzerScreen(s) {
+  if (s.buzz?.id === s.me.id) return h("div.mid", {}, h("h1", {}, "You called BS!"), h("p.hint", {}, "Let's see if you're right."));
+  if (s.buzz && s.joins.includes(s.me.id)) return h("div.mid", {}, h("h1", {}, `You're in with ${s.buzz.name}`), h("p.hint", {}, "Look at the TV."));
   if (s.buzz) return h("div.mid", {},
-    h("h1", {}, s.buzz.id === s.me.id ? "You called BS!" : `${s.buzz.name} called BS first`),
-    h("p.hint", {}, s.buzz.id === s.me.id ? "Let's see if you're right." : "Look at the TV."));
+    h("h1", {}, `${s.buzz.name} called BS!`),
+    h("p.hint", {}, "Think so too? Join in for smaller stakes, or sit this one out."),
+    h("button.buzzer.small", { onclick: () => { navigator.vibrate?.(50); send({ t: "joinCall", slide: s.slide.id }); } }, "I'm in"),
+    h("p.hint", {}, `Right: +${Math.round(s.slide.points / 2)}. Wrong: −${Math.round(s.slide.points / 4)}.`));
   return h("div.mid", {},
     h("button.buzzer", { "aria-label": "Call BS", onclick: () => { navigator.vibrate?.(80); send({ t: "buzz", slide: s.slide.id }); } }, "BS!"),
     h("p.hint", {}, `Right: +${s.slide.points}. Wrong: −${Math.round(s.slide.points / 2)}.`));
@@ -126,7 +130,7 @@ function answerScreen(s) {
 
 function revealScreen(s) {
   const r = s.me.result;
-  const headline = !r ? (s.slide.type === "story" && s.reveal.lie ? "That was BS" : "No answer") : r.ok ? "Got it!" : r.delta > 0 ? "Partly right" : "Nope";
+  const headline = !r ? (s.slide.type === "story" ? (s.reveal.lie ? "That was BS" : "It was true") : "No answer") : r.ok ? "Got it!" : r.delta > 0 ? "Partly right" : "Nope";
   return h("div.mid", {},
     h("h1.verdict", { class: r?.ok ? "good" : "" }, headline),
     r && r.delta !== 0 ? h("h1", {}, `${r.delta > 0 ? "+" : "−"}${Math.abs(r.delta)}`) : null,
@@ -145,7 +149,7 @@ function content(s) {
 function draw(s) {
   if (!awake) { awake = true; stayAwake(); }
   // Redraw the middle only when something changed for *this* player
-  const key = JSON.stringify([s.step, s.myAnswer, s.buzz?.id, s.me.result, s.phase === "end" && [s.me.rank, s.me.of, s.me.score], s.slide]);
+  const key = JSON.stringify([s.step, s.myAnswer, s.buzz?.id, s.joins.includes(s.me.id), s.me.result, s.reveal, s.phase === "end" && [s.me.rank, s.me.of, s.me.score], s.slide]);
   let play = app.querySelector(".play");
   if (!play) {
     app.replaceChildren(h("div.me"), play = h("main.play"), h("div.emotes", {}, EMOTES.map((e, i) =>

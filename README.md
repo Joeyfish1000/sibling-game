@@ -41,6 +41,8 @@ After a practice run, press "Restart game" on the remote to clear the points.
 ## Scoring
 
 - BS buzzer: right = full points, false alarm = minus half.
+- Joining someone's BS call: right = half points, wrong = minus a quarter.
+- You make the final TRUE or BS call on the remote. The editor only sets your plan.
 - Closest number: full points, plus 50% for exactly right.
 - Put in order: part of the points for each item in the right spot.
 - You can add or remove 50 at any time, and mark a typed answer right yourself.

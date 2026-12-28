@@ -7,6 +7,11 @@ let jumpOpen = false; // keeps the "jump to" list open across updates
 
 function draw(s) {
   const answersById = Object.fromEntries(s.answers.map((a) => [a.id, a]));
+  // Stories and votes: you decide what it was, live
+  const judged = s.phase === "live" && ["story", "vote"].includes(s.slide.type);
+  const rule = (lie /* true = it was BS */) => send({ t: "verdict", slide: s.slide.id, lie });
+  const ruling = (lie, label) => h(lie ? "button.btn.bs" : "button.btn.true", { "data-planned": s.secret.lie === lie, onclick: () => rule(lie) },
+    label, h("small", {}, s.secret.lie === lie ? "your plan" : " "));
   const canMark = s.status === "revealed" && s.slide?.type === "text";
 
   app.replaceChildren(nav("remote"),
@@ -15,9 +20,10 @@ function draw(s) {
       s.phase === "end" ? [h("h2", {}, "Game over"), h("p", {}, "Final scores are on the TV.")] : [
         h("p.soft", {}, `${s.number} of ${s.total} · ${TYPE_NAMES[s.slide.type]}`),
         h("h2", {}, s.slide.title || "Picture slide"),
-        s.secret.answer ? h("p.secret", {}, h("strong", {}, `Answer: ${s.secret.answer}`), s.secret.reveal ? `\n${s.secret.reveal}` : "") : null,
+        s.secret.answer ? h("p.secret", {}, h("strong", {}, `${judged && s.status === "open" ? "Planned" : "Answer"}: ${s.secret.answer}`), s.secret.reveal ? `\n${s.secret.reveal}` : "") : null,
         s.secret.notes ? h("p.secret", {}, s.secret.notes) : null,
-        s.buzz ? h("p", {}, h("strong", {}, `${s.buzz.name} called BS`)) : null,
+        s.buzz ? h("p", {}, h("strong", {}, `${s.buzz.name} called BS`), s.joins.length ? `, ${s.joins.length} joined in` : "") : null,
+        judged && s.status === "revealed" ? h("button.mini", { onclick: () => rule(!s.secret.lie) }, s.secret.lie ? "Change to TRUE" : "Change to BS") : null,
       ],
       s.upNext && s.phase !== "end" ? h("p.soft", {}, `Up next: ${s.upNext.title || TYPE_NAMES[s.upNext.type]}`) : null),
 
@@ -44,8 +50,10 @@ function draw(s) {
         `${i + 1}. ${d.title || TYPE_NAMES[d.type]}${d.done ? " ✓" : ""}`))),
 
     h("div.steps", {},
+      judged && s.status === "open" ? h("div.rulings", {}, ruling(false, "It was TRUE"), ruling(true, "It was BS")) : null,
       h("button.btn.ghost", { "aria-label": "Back", onclick: () => send({ t: "prev", step: s.step }) }, "◀"),
-      h("button.btn", { disabled: s.phase === "end", onclick: () => send({ t: "next", step: s.step }) },
+      // Hidden while the two ruling buttons do the revealing
+      judged && s.willReveal ? h("span.soft", {}, "Pick one to reveal it") : h("button.btn.go", { disabled: s.phase === "end", onclick: () => send({ t: "next", step: s.step }) },
         s.phase === "lobby" ? "Start" : s.phase === "end" ? "Done" : s.willReveal ? "Reveal" : "Next ▶")));
 }
 

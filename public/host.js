@@ -67,6 +67,10 @@ function revealParts(s) {
     const caller = s.buzz && who[s.buzz.id];
     parts.push(h("p", {}, h("strong", {}, !s.buzz ? "Nobody caught it." :
       `${s.buzz.name} called it${reveal.lie ? " and got it right" : " and got it wrong"}: ${caller?.result ? (caller.result.delta >= 0 ? "+" : "−") + Math.abs(caller.result.delta) : ""}`)));
+    if (s.joins.length) parts.push(h("div.guesses", {}, s.joins.filter((id) => who[id]).map((id) => {
+      const d = who[id].result?.delta ?? 0;
+      return h("span.guess", { class: d > 0 ? "ok" : "" }, `${who[id].emoji} ${who[id].name} joined in: ${d < 0 ? "−" : "+"}${Math.abs(d)}`);
+    })));
   }
   if (slide.type === "text" || slide.type === "number") parts.push(h("div.answerbig", {}, reveal.answer));
   if (slide.type === "order") parts.push(h("ol.ordered", {}, reveal.items.map((item, i) => h("li", {}, h("b", {}, String(i + 1)), item))));
@@ -122,13 +126,20 @@ function draw(s) {
     else if (s.phase === "end") view = [board(s, s.players[0] ? "Final scores" : "The end")];
     else view = [
       slideView(s),
-      s.buzz && s.status === "open" ? h("div.called", {}, h("div.face", {}, s.buzz.emoji), h("h1", {}, `${s.buzz.name} calls BS!`), h("p", {}, "So… was it?")) : null,
+      s.buzz && s.status === "open" ? h("div.called", {}, h("div.face", {}, s.buzz.emoji), h("h1", {}, `${s.buzz.name} calls BS!`), h("p", {}, "Join in on your phone, or stay out of it."), h("div.joiners")) : null,
       s.status === "open" ? clock("div.bigclock", s.msLeft) : null,
       s.showScores ? board(s, "Scores") : null,
     ];
     stage.replaceChildren(...view.filter(Boolean));
     const slideKey = `${s.phase}${s.slide?.id}`;
     if (slideKey !== lastSlide) { lastSlide = slideKey; stage.classList.remove("enter"); void stage.offsetWidth; stage.classList.add("enter"); }
+  }
+
+  // Names pop in one by one without replaying the "calls BS" animation
+  const joiners = stage.querySelector(".joiners"), who = names(s);
+  if (joiners) for (const id of s.joins) if (who[id] && !joiners.querySelector(`[data-id="${id}"]`)) {
+    joiners.append(h("span", { "data-id": id }, `${who[id].emoji} ${who[id].name}`));
+    sounds.pop();
   }
 
   bar.replaceChildren(...s.players.map((p) => h("span.chip", {
