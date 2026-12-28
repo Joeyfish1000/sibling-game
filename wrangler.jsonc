@@ -1,0 +1,20 @@
+{
+  // Name of the Worker as it appears in your Cloudflare dashboard
+  "name": "sibling-game",
+  "main": "src/worker.js",
+  "compatibility_date": "2025-10-01",
+
+  // Puts the game on your subdomain. Cloudflare creates the DNS record for you.
+  "routes": [{ "pattern": "sibling.kaneski.com", "custom_domain": true }],
+
+  // Everything in /public is served as a normal web page
+  "assets": { "directory": "./public", "binding": "ASSETS" },
+
+  // The one "game room" that keeps every phone and the TV in sync
+  "durable_objects": {
+    "bindings": [{ "name": "GAME", "class_name": "GameRoom" }]
+  },
+
+  // SQLite-backed storage is the kind that works on the free plan
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GameRoom"] }]
+}

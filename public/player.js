@@ -1,0 +1,136 @@
+// What your siblings see on their phones.
+import { h, connect, store, clock, stayAwake, EMOTES, FACES, LETTERS } from "./common.js";
+
+const app = document.getElementById("app");
+let send;
+let lastKey = "";          // skips redraws that would interrupt typing
+let face = FACES[Math.floor(Math.random() * FACES.length)];
+let awake = false;
+
+function joinScreen({ title, locked }) {
+  lastKey = "";
+  const name = h("input.field", { maxlength: 14, placeholder: "Your name", "aria-label": "Your name", autocomplete: "given-name", value: store.get("name") ?? "" });
+  const faces = h("div.faces", {}, FACES.map((f) =>
+    h("button", { type: "button", "aria-label": `Pick ${f}`, "aria-pressed": String(f === face), onclick: (e) => {
+      face = f;
+      for (const b of faces.children) b.setAttribute("aria-pressed", String(b === e.currentTarget));
+    } }, f)));
+  app.replaceChildren(h("form.join", { onsubmit: (e) => {
+    e.preventDefault();
+    store.set("name", name.value.trim());
+    send({ t: "join", name: name.value, emoji: face });
+  } },
+    h("h1", {}, title), name, faces, h("button.btn", {}, "Join the game"),
+    h("p.error", { id: "error", role: "alert" }, locked ? "The game is locked. Use the same name to get back in." : "")));
+}
+
+// ---------- one function per kind of slide ----------
+
+function buzzerScreen(s) {
+  if (s.buzz) return h("div.mid", {},
+    h("h1", {}, s.buzz.id === s.me.id ? "You called BS!" : `${s.buzz.name} called BS first`),
+    h("p.hint", {}, s.buzz.id === s.me.id ? "Let's see if you're right." : "Look at the TV."));
+  return h("div.mid", {},
+    h("button.buzzer", { "aria-label": "Call BS", onclick: () => { navigator.vibrate?.(80); send({ t: "buzz", slide: s.slide.id }); } }, "BS!"),
+    h("p.hint", {}, `Right: +${s.slide.points}. Wrong: −${Math.round(s.slide.points / 2)}.`));
+}
+
+function answerScreen(s) {
+  const { slide, myAnswer } = s;
+  const answer = (v) => { navigator.vibrate?.(30); send({ t: "answer", slide: slide.id, v }); };
+  const picked = myAnswer !== null;
+  const sent = picked ? h("p.sent", {}, "Locked in. You can still change it.") : null;
+  let finish = null; // sends whatever is typed when time runs out
+  let body;
+
+  if (slide.type === "vote")
+    body = h("div.two", { class: picked ? "picked" : "" },
+      h("button", { "aria-pressed": String(myAnswer === "truth"), onclick: () => answer("truth") }, "Truth"),
+      h("button.bs", { "aria-pressed": String(myAnswer === "bs"), onclick: () => answer("bs") }, "BS"));
+
+  if (slide.type === "choice")
+    body = slide.options.map((o, i) => h("button.answer", { "aria-pressed": String(myAnswer === i), onclick: () => answer(i) },
+      h("span.letter", {}, LETTERS[i]), o));
+
+  if (slide.type === "text" || slide.type === "number") {
+    const isNumber = slide.type === "number";
+    const input = h("input.field", { value: myAnswer ?? "", maxlength: 80, inputmode: isNumber ? "decimal" : "text", placeholder: isNumber ? "Your number" : "Your answer", "aria-label": "Your answer", autocomplete: "off" });
+    const problem = h("p.error", { role: "alert" });
+    const submit = (e) => {
+      e?.preventDefault();
+      const raw = input.value.trim();
+      const v = isNumber ? Number(raw.replace(/[$,\s]/g, "")) : raw;
+      if (!raw || (isNumber && !Number.isFinite(v))) { if (e) problem.textContent = isNumber ? "Enter a number" : "Type an answer"; return; }
+      input.blur();
+      answer(v);
+    };
+    finish = () => submit();
+    body = h("form.answers", { onsubmit: submit }, input, h("button.btn", {}, picked ? "Change answer" : "Lock it in"), problem);
+  }
+
+  if (slide.type === "order") {
+    let order = myAnswer ? [...myAnswer] : []; // item numbers in the order they were tapped
+    const list = h("div.answers");
+    const draw = () => list.replaceChildren(...slide.items.map((item, i) => {
+      const place = order.indexOf(i);
+      return h("button.answer", { "aria-pressed": String(place >= 0), onclick: () => {
+        order = place >= 0 ? order.filter((x) => x !== i) : [...order, i];
+        draw();
+        if (order.length === slide.items.length) answer(order);
+      } }, h("span.letter", {}, place >= 0 ? String(place + 1) : "·"), item);
+    }));
+    draw();
+    body = [h("p.hint", {}, "Tap them in order, first to last. Tap again to undo."), list];
+  }
+
+  const inputs = h("div.answers", {}, body);
+  const timer = clock("div.clock", s.msLeft, () => {
+    finish?.();
+    for (const el of inputs.querySelectorAll("button, input")) el.disabled = true;
+    (sentLine.textContent = "Time's up!");
+  });
+  const sentLine = sent ?? h("p.sent");
+  return [timer, h("h1", {}, slide.title), inputs, sentLine];
+}
+
+function revealScreen(s) {
+  const r = s.me.result;
+  const headline = !r ? (s.slide.type === "story" && s.reveal.lie ? "That was BS" : "No answer") : r.ok ? "Got it!" : r.delta > 0 ? "Partly right" : "Nope";
+  return h("div.mid", {},
+    h("h1.verdict", { class: r?.ok ? "good" : "" }, headline),
+    r && r.delta !== 0 ? h("h1", {}, `${r.delta > 0 ? "+" : "−"}${Math.abs(r.delta)}`) : null,
+    s.slide.type !== "story" ? h("p.hint", {}, `Answer: ${s.reveal.answer}`) : null);
+}
+
+function content(s) {
+  if (s.phase === "lobby") return h("div.mid", {}, h("h1", {}, "You're in!"), h("p.hint", {}, "Try an emote while you wait."));
+  if (s.phase === "end") return h("div.mid", {}, h("h1.verdict.good", {}, s.me.rank === 1 ? "You won!" : `#${s.me.rank} of ${s.me.of}`), h("p.hint", {}, `${s.me.score} points`));
+  if (s.reveal) return s.slide.type === "slide" ? null : revealScreen(s);
+  if (s.slide.type === "story") return buzzerScreen(s);
+  if (s.slide.type === "slide") return h("div.mid", {}, h("h1", {}, s.slide.title), h("p.hint", {}, "Look at the TV."));
+  return answerScreen(s);
+}
+
+function draw(s) {
+  if (!awake) { awake = true; stayAwake(); }
+  // Redraw the middle only when something changed for *this* player
+  const key = JSON.stringify([s.step, s.myAnswer, s.buzz?.id, s.me.result, s.phase === "end" && [s.me.rank, s.me.of, s.me.score], s.slide]);
+  let play = app.querySelector(".play");
+  if (!play) {
+    app.replaceChildren(h("div.me"), play = h("main.play"), h("div.emotes", {}, EMOTES.map((e, i) =>
+      h("button", { "aria-label": `Send ${e}`, onclick: () => send({ t: "emote", e: i }) }, e))));
+    lastKey = "";
+  }
+  app.querySelector(".me").replaceChildren(h("span.avatar", {}, s.me.emoji), h("span", {}, s.me.name), h("span.pts", {}, String(s.me.score)));
+  app.querySelector(".emotes").hidden = !s.emotes;
+  if (key !== lastKey) { lastKey = key; play.replaceChildren(...[content(s)].flat(9).filter(Boolean)); }
+}
+
+send = connect(
+  () => ({ role: "player", pid: store.get("pid"), key: store.get("key") }),
+  (m) => {
+    if (m.t === "needJoin") joinScreen(m);
+    if (m.t === "you") { store.set("pid", m.pid); store.set("key", m.key); }
+    if (m.t === "joinError") { const el = document.getElementById("error"); if (el) el.textContent = m.error; }
+    if (m.t === "state") draw(m);
+  });
