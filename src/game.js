@@ -321,10 +321,11 @@ export class GameRoom extends DurableObject {
   fromHost(m) {
     const g = this.game;
     // Stops a double-tap, or TV and remote pressed together, from skipping a slide
-    if ((m.t === "next" || m.t === "prev") && m.step !== this.step()) return;
+    if (["next", "skip", "prev"].includes(m.t) && m.step !== this.step()) return;
 
     switch (m.t) {
       case "next": this.next(); break;
+      case "skip": this.next(true); break; // move on without revealing or scoring
       case "prev": {
         const i = this.index();
         if (g.phase === "end") g.phase = "live";
@@ -415,11 +416,11 @@ export class GameRoom extends DurableObject {
   needsReveal() {
     const slide = this.slide(), round = this.round();
     if (!slide || !round || round.status === "revealed") return false;
-    // A true story nobody challenged just moves on
-    return ANSWERED_TYPES.includes(slide.type) || (slide.type === "story" && (this.isLie(slide, round) || !!round.buzz));
+    // A story nobody challenged just moves on; use the remote's ruling buttons to reveal it anyway
+    return ANSWERED_TYPES.includes(slide.type) || (slide.type === "story" && !!round.buzz);
   }
 
-  next() {
+  next(skip = false /* true = leave this slide without revealing it */) {
     const g = this.game;
     if (g.phase === "end") return;
     if (g.phase === "lobby") {
@@ -427,7 +428,7 @@ export class GameRoom extends DurableObject {
       g.phase = "live";
       return this.show(this.deck[0].id);
     }
-    if (this.needsReveal()) return this.reveal();
+    if (!skip && this.needsReveal()) return this.reveal();
     const following = this.deck[this.index() + 1];
     if (following) this.show(following.id);
     else { g.phase = "end"; g.showScores = false; }
@@ -546,12 +547,10 @@ export class GameRoom extends DurableObject {
       id, v, text: this.playerAnswerText(slide, round, v), result: round.results[id] ?? null,
     })) : [];
 
-    // On an unchallenged story the TV always says "Next"; saying "Reveal" would give the lie away
-    const spoiler = live && slide.type === "story" && !round.buzz;
-    const tv = { ...common, players, showScores: g.showScores, locked: g.locked, willReveal: this.needsReveal() && !spoiler, answers: revealed ? answerList() : [] };
+    const tv = { ...common, players, showScores: g.showScores, locked: g.locked, willReveal: this.needsReveal(), answers: revealed ? answerList() : [] };
     const following = g.phase === "lobby" ? this.deck[0] : this.deck[this.index() + 1];
     const remote = {
-      ...tv, answers: answerList(), willReveal: this.needsReveal(),
+      ...tv, answers: answerList(),
       secret: live ? { answer: this.answerText(slide, round), reveal: slide.reveal, notes: slide.notes, lie: this.isLie(slide, round) } : null,
       upNext: following ? { title: following.title, type: following.type } : null,
       deck: this.deck.map((s) => ({ id: s.id, title: s.title, type: s.type, done: g.rounds[s.id]?.status === "revealed" })),

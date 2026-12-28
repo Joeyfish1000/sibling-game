@@ -52,8 +52,8 @@ function draw(s) {
     h("div.steps", {},
       judged && s.status === "open" ? h("div.rulings", {}, ruling(false, "It was TRUE"), ruling(true, "It was BS")) : null,
       h("button.btn.ghost", { "aria-label": "Back", onclick: () => send({ t: "prev", step: s.step }) }, "◀"),
-      // Hidden while the two ruling buttons do the revealing
-      judged && s.willReveal ? h("span.soft", {}, "Pick one to reveal it") : h("button.btn.go", { disabled: s.phase === "end", onclick: () => send({ t: "next", step: s.step }) },
+      // The ruling buttons do the revealing, so this one becomes "Skip" when there is something to reveal
+      judged && s.willReveal ? h("button.btn.ghost.skip", { onclick: () => send({ t: "skip", step: s.step }) }, "Skip, no points ▶") : h("button.btn.go", { disabled: s.phase === "end", onclick: () => send({ t: "next", step: s.step }) },
         s.phase === "lobby" ? "Start" : s.phase === "end" ? "Done" : s.willReveal ? "Reveal" : "Next ▶")));
 }
 

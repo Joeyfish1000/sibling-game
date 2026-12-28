@@ -42,6 +42,7 @@ After a practice run, press "Restart game" on the remote to clear the points.
 
 - BS buzzer: +50 if right, -50 if wrong. Change the 50 per story in the editor.
 - Joining someone's BS call: half of that, so +25 or -25.
+- Next moves on from a story nobody challenged. To reveal it anyway, tap It was TRUE or It was BS first.
 - You make the final TRUE or BS call on the remote. The editor only sets your plan.
 - Closest number: full points, plus 50% for exactly right.
 - Put in order: part of the points for each item in the right spot.
