@@ -3,6 +3,7 @@ import { h, withLogin, logout, nav, TYPE_NAMES, LETTERS } from "./common.js";
 
 const app = document.getElementById("app");
 let token, deck = [], title = "", openId = null;
+let rev = null; // which saved version this tab started from
 
 // ---------- saving ----------
 const status = h("span.state", { role: "status" }, "Saved");
@@ -16,8 +17,13 @@ async function save() {
   if (saving) return; // the save in progress will go again if needed
   saving = true; dirty = false;
   try {
-    const res = await api("/api/deck", { method: "PUT", body: JSON.stringify({ title, deck }) });
+    const res = await api("/api/deck", { method: "PUT", body: JSON.stringify({ title, deck, rev }) });
+    if (res.status === 409) { // someone saved from another tab or an update added slides
+      status.className = "state bad"; status.textContent = "Slides changed elsewhere. Refresh this page.";
+      saving = true; dirty = false; return; // stop saving from this tab
+    }
     if (!res.ok) throw new Error();
+    ({ rev } = await res.json());
     if (!dirty) status.textContent = "Saved";
   } catch {
     dirty = true;
@@ -193,6 +199,12 @@ function form(s, refreshTitle) {
   return h("div.form", {},
     input(s, "title", s.type === "vote" ? "Statement" : s.type === "slide" || s.type === "story" ? "Title" : "Question", { after: refreshTitle }),
     ["slide", "story"].includes(s.type) ? input(s, "text", "Text on the slide", { big: true }) : null,
+    ["slide", "story"].includes(s.type) ? h("fieldset", {}, h("legend", {}, "BS buzzer"), h("div.seg", {},
+      [["slide", "Off"], ["story", "On"]].map(([type, label]) => h("button.mini", { class: s.type === type ? "on" : "", "aria-pressed": String(s.type === type), onclick: () => {
+        if (s.type === type) return;
+        Object.assign(s, { type, points: type === "story" ? 50 : 100, lie: false });
+        changed(); draw();
+      } }, label)))) : null,
     s.type === "story" || s.type === "vote" ? truthField(s) : null,
     s.type === "choice" ? listField(s, "options", "Options (mark the right one)", 6, true) : null,
     s.type === "order" ? listField(s, "items", "Items, in the correct order", 8, false) : null,
@@ -200,7 +212,7 @@ function form(s, refreshTitle) {
       h("span.help", {}, "One per line. The first is shown on the TV. Capitals and punctuation don't matter.")) : null,
     s.type === "number" ? input(s, "number", "Correct number", { type: "number" }) : null,
     photoField(s, "photo", "Photo"),
-    s.type === "slide" && s.photo ? h("div.line", {}, h("button.mini", { class: s.full ? "on" : "", "aria-pressed": String(s.full), onclick: (e) => {
+    ["slide", "story"].includes(s.type) && s.photo ? h("div.line", {}, h("button.mini", { class: s.full ? "on" : "", "aria-pressed": String(s.full), onclick: (e) => {
       s.full = !s.full; e.currentTarget.classList.toggle("on", s.full); e.currentTarget.setAttribute("aria-pressed", String(s.full)); changed();
     } }, "Photo fills the screen")) : null,
     asks ? input(s, "reveal", "Shown at the reveal", { big: true, help: "What really happened, or the story behind it." }) : null,
@@ -229,7 +241,7 @@ const list = h("div");
 withLogin(async (t) => {
   token = t;
   app.replaceChildren(h("p", {}, "Loading…"));
-  try { ({ deck, title } = await (await api("/api/deck")).json()); }
+  try { ({ deck, title, rev } = await (await api("/api/deck")).json()); }
   catch { app.replaceChildren(h("p.error", {}, "Couldn't load your slides. Refresh to try again.")); return; }
   app.replaceChildren(nav("edit", status),
     h("section.panel", {}, h("label", {}, h("strong", {}, "Game title"), h("input.field", { value: title, maxlength: 60, oninput: (e) => { title = e.target.value; changed(); } }))),

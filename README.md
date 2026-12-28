@@ -31,7 +31,7 @@ If PowerShell says scripts are disabled, use Command Prompt instead.
 
 1. Open /host on the TV computer, click once for sound, press F for full screen.
 2. Open /remote on your phone. Don't let anyone see it: it shows the answers.
-3. Everyone scans the QR code. Press Start.
+3. Your first slide shows with a small QR code beside it. When everyone's in, press Start.
 
 TV keys: right arrow or space = next, left arrow = back, S = scores, F = full screen.
 A presentation clicker works too.

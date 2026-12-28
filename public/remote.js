@@ -16,7 +16,7 @@ function draw(s) {
 
   app.replaceChildren(nav("remote"),
     h("section.panel", {},
-      s.phase === "lobby" ? [h("h2", {}, "Lobby"), h("p", {}, "Press Start when everyone has joined.")] :
+      s.phase === "lobby" ? [h("h2", {}, "Lobby"), h("p", {}, s.cover ? "Your first slide is on the TV with the QR code. Press Start when everyone has joined to go to slide 2." : "Press Start when everyone has joined.")] :
       s.phase === "end" ? [h("h2", {}, "Game over"), h("p", {}, "Final scores are on the TV.")] : [
         h("p.soft", {}, `${s.number} of ${s.total} · ${TYPE_NAMES[s.slide.type]}`),
         h("h2", {}, s.slide.title || "Picture slide"),

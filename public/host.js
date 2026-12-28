@@ -94,7 +94,7 @@ function options(s) {
 function slideView(s) {
   const { slide, reveal } = s;
   const photo = (reveal && reveal.photo) || slide.photo;
-  if (slide.full && photo && slide.type === "slide") return img(photo, "full");
+  if (slide.full && photo && !reveal) return img(photo, "full");
   const copy = [
     h("h1", {}, slide.title),
     slide.text && !reveal ? h("p", {}, slide.text) : null,
@@ -109,20 +109,21 @@ function slideView(s) {
 
 function draw(s) {
   state = s;
-  if (!app.querySelector(".stage")) app.replaceChildren(h("div.top"), h("main.stage"), h("div.bar"));
+  if (!app.querySelector(".stage")) app.replaceChildren(h("div.top"), h("main.stage"), h("div.bar"),
+    h("aside.scan", {}, qr(location.origin), h("span", {}, "Scan to join")));
   const [top, stage, bar] = app.children;
 
   const waiting = s.phase === "live" && s.status === "open" && !["slide", "story"].includes(s.slide.type);
   top.replaceChildren(
-    h("span", {}, s.phase === "lobby" ? "" : ["Join at ", h("b", {}, location.host)]),
+    h("span", {}, s.phase === "lobby" && !s.cover ? "" : ["Join at ", h("b", {}, location.host)]),
     h("span", {}, waiting ? `${s.players.filter((p) => p.answered).length} of ${s.players.filter((p) => p.online).length} answered` : s.phase === "live" ? `${s.number} / ${s.total}` : ""));
 
   // Redraw the card only when its content changes, so animations don't restart
-  const body = JSON.stringify([s.step, s.slide, s.reveal, s.answers, s.buzz, s.showScores, s.title, (s.phase !== "live" || s.showScores) && s.players]);
+  const body = JSON.stringify([s.step, s.slide, s.reveal, s.answers, s.buzz, s.showScores, s.title, s.cover, ((s.phase !== "live" && !s.cover) || s.showScores) && s.players]);
   if (body !== lastBody) {
     lastBody = body;
     let view;
-    if (s.phase === "lobby") view = [lobby(s)];
+    if (s.phase === "lobby") view = [s.cover ? slideView({ slide: s.cover, reveal: null }) : lobby(s)];
     else if (s.phase === "end") view = [board(s, s.players[0] ? "Final scores" : "The end")];
     else view = [
       slideView(s),
@@ -131,7 +132,10 @@ function draw(s) {
       s.showScores ? board(s, "Scores") : null,
     ];
     stage.replaceChildren(...view.filter(Boolean));
-    const slideKey = `${s.phase}${s.slide?.id}`;
+    const current = s.cover ?? s.slide;
+    stage.classList.toggle("bare", !!(current?.full && current.photo && !s.reveal && s.phase !== "end")); // picture slides get no card behind them
+    app.classList.toggle("noscan", s.phase === "lobby" && !s.cover); // the big QR code is already showing
+    const slideKey = `${s.phase}${current?.id}`;
     if (slideKey !== lastSlide) { lastSlide = slideKey; stage.classList.remove("enter"); void stage.offsetWidth; stage.classList.add("enter"); }
   }
 

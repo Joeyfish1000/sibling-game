@@ -5,6 +5,7 @@
 // reveal it. Only the remote and the editor (both behind your PIN) can see them.
 import { DurableObject } from "cloudflare:workers";
 import { STARTER } from "./starter.js";
+import { DRAFT } from "./draft.js";
 
 const TYPES = ["slide", "story", "vote", "choice", "text", "number", "order"];
 const ANSWERED_TYPES = ["vote", "choice", "text", "number", "order"]; // everyone submits an answer
@@ -104,6 +105,7 @@ export class GameRoom extends DurableObject {
     }
     this.title = this.read("title") ?? "Call My BS";
     this.game = this.read("game") ?? newGame();
+    if (!this.read("draft1")) this.loadDraft();
     this.emoteTimes = new Map(); // playerId → recent emote times, for rate limiting
     // Answers keep-alive pings without waking the room (saves free-plan usage)
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
@@ -115,6 +117,24 @@ export class GameRoom extends DurableObject {
   }
   write(key, value) {
     this.sql.exec("INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)", key, JSON.stringify(value));
+  }
+
+  // Runs once: puts the first-draft slides at the front and clears out untouched examples.
+  // Slides you made yourself are kept, after the draft.
+  loadDraft() {
+    const print = (s) => JSON.stringify({ ...cleanSlide(s), id: "" }); // compares slides, ignoring ids
+    const examples = new Set(STARTER.map(print));
+    const draft = DRAFT.map(({ image, ...slide }) => {
+      const id = crypto.randomUUID(); // unguessable, so photos can't be browsed
+      this.sql.exec("INSERT INTO images (id, type, data, at) VALUES (?, ?, ?, ?)", id, "image/webp", image, Date.now());
+      return cleanSlide({ ...slide, photo: id, full: true });
+    });
+    this.deck = [...draft, ...this.deck.filter((s) => !examples.has(print(s)))];
+    if (this.game.phase === "live" && !this.slide()) this.game.phase = "lobby";
+    this.write("deck", this.deck);
+    this.write("game", this.game);
+    this.write("deckRev", crypto.randomUUID());
+    this.write("draft1", true);
   }
 
   // ---------- web requests ----------
@@ -144,11 +164,15 @@ export class GameRoom extends DurableObject {
     // Everything below needs the token you get from logging in
     if (!this.validToken(request.headers.get("x-token"))) return json({ error: "Please log in again" }, 401);
 
-    if (path === "/api/deck" && request.method === "GET") return json({ title: this.title, deck: this.deck });
+    if (path === "/api/deck" && request.method === "GET") return json({ title: this.title, deck: this.deck, rev: this.read("deckRev") });
 
     if (path === "/api/deck" && request.method === "PUT") {
       const body = await request.json().catch(() => null);
       if (!Array.isArray(body?.deck)) return json({ error: "Bad slide data" }, 400);
+      // An old editor tab must not overwrite newer slides
+      if (body.rev !== this.read("deckRev")) return json({ error: "Slides changed somewhere else" }, 409);
+      const rev = crypto.randomUUID();
+      this.write("deckRev", rev);
       this.deck = body.deck.slice(0, 200).map(cleanSlide);
       this.title = clip(body.title, 60) || "Call My BS";
       this.write("deck", this.deck);
@@ -160,7 +184,7 @@ export class GameRoom extends DurableObject {
       }
       this.sweepImages();
       this.sync();
-      return json({ ok: true });
+      return json({ ok: true, rev });
     }
 
     if (path === "/api/image" && request.method === "POST") {
@@ -389,6 +413,8 @@ export class GameRoom extends DurableObject {
   slide() { return this.deck.find((s) => s.id === this.game.slideId); }
   index() { return this.deck.findIndex((s) => s.id === this.game.slideId); }
   round() { return this.game.rounds[this.game.slideId]; }
+  // A plain first slide doubles as the waiting screen
+  cover() { return this.game.phase === "lobby" && this.deck[0]?.type === "slide" ? this.deck[0] : null; }
   step() { return `${this.game.phase}:${this.game.slideId}:${this.round()?.status}`; }
 
   show(slideId) {
@@ -425,8 +451,11 @@ export class GameRoom extends DurableObject {
     if (g.phase === "end") return;
     if (g.phase === "lobby") {
       if (!this.deck.length) return;
+      // A plain first slide was already on screen while people joined, so move past it
+      const first = this.deck[this.cover() ? 1 : 0];
+      if (!first) { g.phase = "end"; return; }
       g.phase = "live";
-      return this.show(this.deck[0].id);
+      return this.show(first.id);
     }
     if (!skip && this.needsReveal()) return this.reveal();
     const following = this.deck[this.index() + 1];
@@ -547,8 +576,9 @@ export class GameRoom extends DurableObject {
       id, v, text: this.playerAnswerText(slide, round, v), result: round.results[id] ?? null,
     })) : [];
 
-    const tv = { ...common, players, showScores: g.showScores, locked: g.locked, willReveal: this.needsReveal(), answers: revealed ? answerList() : [] };
-    const following = g.phase === "lobby" ? this.deck[0] : this.deck[this.index() + 1];
+    const cover = this.cover();
+    const tv = { ...common, cover: cover && { id: cover.id, type: "slide", title: cover.title, text: cover.text, photo: cover.photo, full: cover.full }, players, showScores: g.showScores, locked: g.locked, willReveal: this.needsReveal(), answers: revealed ? answerList() : [] };
+    const following = g.phase === "lobby" ? this.deck[cover ? 1 : 0] : this.deck[this.index() + 1];
     const remote = {
       ...tv, answers: answerList(),
       secret: live ? { answer: this.answerText(slide, round), reveal: slide.reveal, notes: slide.notes, lie: this.isLie(slide, round) } : null,
