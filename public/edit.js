@@ -61,7 +61,7 @@ const HELP = {
   number: "Good for years", order: "Build a timeline", slide: "Words or a photo",
 };
 const blank = (type) => ({
-  id: crypto.randomUUID(), type, title: "", text: "", photo: "", full: false, reveal: "", revealPhoto: "", notes: "", points: 100,
+  id: crypto.randomUUID(), type, title: "", text: "", photo: "", full: false, reveal: "", revealPhoto: "", notes: "", points: type === "story" ? 50 : 100,
   seconds: { choice: 20, vote: 20, text: 30, number: 30, order: 45 }[type] ?? 0,
   ...(type === "story" || type === "vote" ? { lie: false } : {}),
   ...(type === "choice" ? { options: ["", "", "", ""], correct: 0 } : {}),
@@ -205,7 +205,7 @@ function form(s, refreshTitle) {
     } }, "Photo fills the screen")) : null,
     asks ? input(s, "reveal", "Shown at the reveal", { big: true, help: "What really happened, or the story behind it." }) : null,
     asks ? photoField(s, "revealPhoto", "Proof photo, shown at the reveal") : null,
-    asks ? h("div.pair", {}, input(s, "points", "Points", { type: "number" }), s.type !== "story" ? input(s, "seconds", "Timer in seconds", { type: "number", help: "0 for no timer" }) : null) : null,
+    asks ? h("div.pair", {}, input(s, "points", "Points", { type: "number", help: s.type === "story" ? "Won or lost by whoever buzzes. Joining in is worth half." : "" }), s.type !== "story" ? input(s, "seconds", "Timer in seconds", { type: "number", help: "0 for no timer" }) : null) : null,
     input(s, "notes", "Private notes", { big: true, help: "Only shows on your remote." }));
 }
 

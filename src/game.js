@@ -62,7 +62,7 @@ function cleanSlide(raw /* one slide from the editor */) {
     reveal: clip(raw.reveal, 600),
     revealPhoto: clip(raw.revealPhoto, 60),
     notes: clip(raw.notes, 1500),
-    points: wholeNumber(raw.points, 0, 10000, 100),
+    points: wholeNumber(raw.points, 0, 10000, raw.type === "story" ? 50 : 100), // BS buzzer stories default to 50
     seconds: wholeNumber(raw.seconds, 0, 600, 0), // 0 = no timer
   };
   if (s.type === "story" || s.type === "vote") s.lie = !!raw.lie;
@@ -97,6 +97,11 @@ export class GameRoom extends DurableObject {
     this.sql.exec("CREATE TABLE IF NOT EXISTS images (id TEXT PRIMARY KEY, type TEXT, data BLOB, at INTEGER)");
     this.deck = this.read("deck") ?? STARTER.map(cleanSlide);
     if (!this.read("deck")) this.write("deck", this.deck); // keeps slide ids stable
+    if (!this.read("storyPoints50")) { // one time only: stories saved at the old default of 100 become 50
+      for (const s of this.deck) if (s.type === "story" && s.points === 100) s.points = 50;
+      this.write("deck", this.deck);
+      this.write("storyPoints50", true);
+    }
     this.title = this.read("title") ?? "Call My BS";
     this.game = this.read("game") ?? newGame();
     this.emoteTimes = new Map(); // playerId → recent emote times, for rate limiting
@@ -436,9 +441,9 @@ export class GameRoom extends DurableObject {
     round.results = {}; // start clean, so changing a ruling re-scores properly
 
     if (slide.type === "story" && round.buzz) {
-      give(round.buzz, lie, lie ? pts : -Math.round(pts / 2)); // caller: full points, or lose half
+      give(round.buzz, lie, lie ? pts : -pts); // caller: win or lose the full points
       for (const pid of Object.keys(round.joins ?? {}))
-        give(pid, lie, lie ? Math.round(pts / 2) : -Math.round(pts / 4)); // joined in: half points, or lose a quarter
+        give(pid, lie, (lie ? 1 : -1) * Math.round(pts / 2)); // joined in: win or lose half
     }
 
     if (slide.type === "vote")

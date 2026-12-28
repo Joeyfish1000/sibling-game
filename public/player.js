@@ -64,10 +64,10 @@ function buzzerScreen(s) {
     h("h1", {}, `${s.buzz.name} called BS!`),
     h("p.hint", {}, "Think so too? Join in for smaller stakes, or sit this one out."),
     h("button.buzzer.small", { onclick: () => { navigator.vibrate?.(50); send({ t: "joinCall", slide: s.slide.id }); } }, "I'm in"),
-    h("p.hint", {}, `Right: +${Math.round(s.slide.points / 2)}. Wrong: −${Math.round(s.slide.points / 4)}.`));
+    h("p.hint", {}, `Right: +${Math.round(s.slide.points / 2)}. Wrong: −${Math.round(s.slide.points / 2)}.`));
   return h("div.mid", {},
     h("button.buzzer", { "aria-label": "Call BS", onclick: () => { navigator.vibrate?.(80); send({ t: "buzz", slide: s.slide.id }); } }, "BS!"),
-    h("p.hint", {}, `Right: +${s.slide.points}. Wrong: −${Math.round(s.slide.points / 2)}.`));
+    h("p.hint", {}, `Right: +${s.slide.points}. Wrong: −${s.slide.points}.`));
 }
 
 function answerScreen(s) {
