@@ -9,12 +9,10 @@
   --aqua: #67d8f5; --teal: #087f8c;                          /* highlights, and "true/correct" */
   --coral: #e5484f; --coral-dark: #96232f;                   /* only for BS, wrong and delete */
   --display: Bowlby, Impact, sans-serif;
-  /* Two layers of waves along the bottom of every page */
-  --waves: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1200 160' preserveAspectRatio='none'%3E%3Cpath d='M0 60 Q150 10 300 60 T600 60 T900 60 T1200 60 V160 H0Z' fill='%231587bd' fill-opacity='.45'/%3E%3Cpath d='M0 100 Q100 60 200 100 T400 100 T600 100 T800 100 T1000 100 T1200 100 V160 H0Z' fill='%23043a5e' fill-opacity='.75'/%3E%3C/svg%3E");
 }
 * { box-sizing: border-box; margin: 0; }
 html, body, #app { height: 100%; }
-body { font: 500 17px/1.4 Archivo, system-ui, sans-serif; color: var(--card); background: var(--waves) bottom / 100% 18vh no-repeat fixed, linear-gradient(var(--sea), var(--sea-deep)) fixed; -webkit-tap-highlight-color: transparent; }
+body { font: 500 17px/1.4 Archivo, system-ui, sans-serif; color: var(--card); background: linear-gradient(var(--sea), var(--sea-deep)) fixed; -webkit-tap-highlight-color: transparent; }
 button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; border: 0; touch-action: manipulation; }
 button:disabled { cursor: default; opacity: .5; }
