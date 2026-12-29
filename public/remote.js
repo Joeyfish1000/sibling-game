@@ -3,6 +3,7 @@ import { h, connect, withLogin, logout, nav, stayAwake, TYPE_NAMES } from "./com
 
 const app = document.getElementById("app");
 let send;
+let picked = []; // players chosen for the next speed round
 let jumpOpen = false; // keeps the "jump to" list open across updates
 
 function draw(s) {
@@ -13,6 +14,28 @@ function draw(s) {
   const ruling = (lie, label) => h(lie ? "button.btn.bs" : "button.btn.true", { "data-planned": s.secret.lie === lie, onclick: () => rule(lie) },
     label, h("small", {}, s.secret.lie === lie ? "your plan" : " "));
   const canMark = s.status === "revealed" && s.slide?.type === "text";
+
+  // ---------- speed round panel ----------
+  const here = s.players.filter((p) => p.online).sort((a, b) => a.name.localeCompare(b.name));
+  picked = picked.filter((id) => here.some((p) => p.id === id));
+  const nameOf = (id) => here.find((p) => p.id === id)?.name ?? "random";
+  const racing = s.race && !s.race.winner;
+  const questionOpen = s.phase === "live" && s.status === "open" && ["vote", "choice", "text", "number", "order"].includes(s.slide.type);
+  const problem = here.length < 2 ? "Needs two players in the game." : s.bankSize < s.raceLength ? `Needs at least ${s.raceLength} questions. Add some under Slides.` : questionOpen ? "Finish the question on screen first." : "";
+  const racePanel = h("section.panel.racing", {}, h("h2", {}, "Speed round"),
+    s.race ? [
+      s.race.racers.map((r) => h("p", {}, h("strong", {}, `${r.emoji} ${r.name}`), ` ${r.at}/${s.race.total}${r.id === s.race.winner ? " · won!" : ""}`)),
+      racing ? h("button.mini.danger", { onclick: () => confirm("Stop this speed round? Nobody gets points.") && send({ t: "raceStop" }) }, "Stop the race") : null,
+    ] : null,
+    racing ? null : [
+      h("p.soft", {}, "Tap up to two players. Empty spots are picked at random."),
+      h("div.chips", {}, here.map((p) => h("button.mini", { class: picked.includes(p.id) ? "on" : "", "aria-pressed": String(picked.includes(p.id)), onclick: () => {
+        picked = picked.includes(p.id) ? picked.filter((id) => id !== p.id) : [...picked, p.id].slice(-2);
+        draw(s);
+      } }, `${p.emoji} ${p.name}`))),
+      h("button.btn.startrace", { disabled: !!problem, onclick: () => { send({ t: "race", pids: picked }); picked = []; } }, `Start: ${nameOf(picked[0])} vs ${nameOf(picked[1])}`),
+      problem ? h("p.soft", {}, problem) : null,
+    ]);
 
   app.replaceChildren(nav("remote"),
     h("section.panel", {},
@@ -34,6 +57,8 @@ function draw(s) {
       h("button.btn.ghost", { onclick: () => send({ t: "lock" }) }, s.locked ? "Joining: locked" : "Joining: open"),
       h("button.btn.ghost", { onclick: () => confirm("Go back to the lobby and clear all points?") && send({ t: "restart" }) }, "Restart game")),
 
+    racePanel,
+
     h("section.panel", {}, h("h2", {}, "Players"),
       s.players.length ? s.players.map((p) => {
         const a = answersById[p.id];
@@ -49,6 +74,8 @@ function draw(s) {
       s.deck.map((d, i) => h("button.jump", { class: d.id === s.slide?.id ? "now" : "", onclick: () => { jumpOpen = false; send({ t: "goto", id: d.id }); } },
         `${i + 1}. ${d.title || TYPE_NAMES[d.type]}${d.done ? " ✓" : ""}`))),
 
+    // During a speed round the bottom bar only goes back to the slides
+    s.race ? h("div.steps", {}, h("button.btn.go.wide", { disabled: racing, onclick: () => send({ t: "next", step: s.step }) }, racing ? "Racing…" : "Back to slides ▶")) :
     h("div.steps", {},
       judged && s.status === "open" ? h("div.rulings", {}, ruling(false, "It was TRUE"), ruling(true, "It was BS")) : null,
       h("button.btn.ghost", { "aria-label": "Back", onclick: () => send({ t: "prev", step: s.step }) }, "◀"),

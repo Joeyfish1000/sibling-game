@@ -6,11 +6,16 @@
 import { DurableObject } from "cloudflare:workers";
 import { STARTER } from "./starter.js";
 import { DRAFT } from "./draft.js";
+import { QUESTIONS } from "./questions.js";
 
 const TYPES = ["slide", "story", "vote", "choice", "text", "number", "order"];
 const ANSWERED_TYPES = ["vote", "choice", "text", "number", "order"]; // everyone submits an answer
 const EMOTE_COUNT = 8;        // must match EMOTES in public/common.js
 const MAX_PLAYERS = 30;
+const RACE_LENGTH = 5;            // questions in a speed round
+const RACE_POINTS = 100;          // what the winner gets
+const RACE_COUNTDOWN_MS = 4000;   // 3, 2, 1, go
+const RACE_FREEZE_MS = 2000;      // time lost for a wrong answer
 const TIMER_GRACE_MS = 1500;  // forgives slow wifi when the clock hits zero
 const MAX_IMAGE_BYTES = 1_900_000;
 
@@ -106,6 +111,7 @@ export class GameRoom extends DurableObject {
     this.title = this.read("title") ?? "Call My BS";
     this.game = this.read("game") ?? newGame();
     if (!this.read("draft1")) this.loadDraft();
+    this.bank = this.read("bank") ?? QUESTIONS;
     this.emoteTimes = new Map(); // playerId → recent emote times, for rate limiting
     // Answers keep-alive pings without waking the room (saves free-plan usage)
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
@@ -165,6 +171,20 @@ export class GameRoom extends DurableObject {
     if (!this.validToken(request.headers.get("x-token"))) return json({ error: "Please log in again" }, 401);
 
     if (path === "/api/deck" && request.method === "GET") return json({ title: this.title, deck: this.deck, rev: this.read("deckRev") });
+
+    if (path === "/api/bank" && request.method === "GET") return json({ bank: this.bank });
+
+    if (path === "/api/bank" && request.method === "PUT") {
+      const body = await request.json().catch(() => null);
+      if (!Array.isArray(body?.bank)) return json({ error: "Bad question data" }, 400);
+      this.bank = body.bank.slice(0, 500).map((b) => {
+        const options = (b.options ?? []).slice(0, 6).map((o) => clip(o, 120));
+        return { q: clip(b.q, 200), options, correct: wholeNumber(b.correct, 0, options.length - 1, 0), speedOnly: !!b.speedOnly };
+      }).filter((b) => b.q && b.options.length >= 2);
+      this.write("bank", this.bank);
+      this.sync();
+      return json({ ok: true, count: this.bank.length });
+    }
 
     if (path === "/api/deck" && request.method === "PUT") {
       const body = await request.json().catch(() => null);
@@ -240,6 +260,7 @@ export class GameRoom extends DurableObject {
 
     if (m.t === "hello") return this.hello(ws, m);
     if (m.t === "join") return this.join(ws, m);
+    if (m.t === "gateAnswer") return this.answerGate(ws, m);
     if (who.role === "player") return this.fromPlayer(who.pid, m);
     if (who.role === "tv" || who.role === "remote") return this.fromHost(m);
   }
@@ -268,7 +289,7 @@ export class GameRoom extends DurableObject {
     this.sync();
   }
 
-  join(ws, m) {
+  join(ws, m, passed = false /* true = already answered the join question */) {
     if (ws.deserializeAttachment().role !== "none") return;
     const { players, locked } = this.game;
     const refuse = (error) => this.send(ws, { t: "joinError", error });
@@ -280,12 +301,122 @@ export class GameRoom extends DurableObject {
     if (!twin && locked) return refuse("The host has locked the game");
     if (!twin && Object.keys(players).length >= MAX_PLAYERS) return refuse("The game is full");
 
+    const player = { name, emoji: clip(m.emoji, 8) || "🙂" };
+    if (passed) return this.admit(ws, player, twin);
+    this.askGate(ws, player, false);
+  }
+
+  // Sends one random question the newcomer has to get right
+  askGate(
+    ws,      // their connection
+    player,  // { name, emoji } waiting to get in
+    missed,  // true = they just got one wrong
+    last     // text of the previous question, so it isn't repeated
+  ) {
+    const pool = this.bank.filter((b) => !b.speedOnly && b.q !== last);
+    if (!pool.length) return this.join(ws, { ...player }, true); // no questions saved: let them in
+    const asked = this.prepare(pool[Math.floor(Math.random() * pool.length)]);
+    // Remembered on the connection. The right answer never goes to the phone.
+    ws.serializeAttachment({ role: "none", player, q: asked.q, correct: asked.correct });
+    this.send(ws, { t: "gate", q: asked.q, options: asked.options, missed });
+  }
+  answerGate(ws, m) {
+    const { role, player, q, correct } = ws.deserializeAttachment();
+    if (role !== "none" || !player || m.q !== q) return;
+    if (m.v !== correct) return this.askGate(ws, player, true, q);
+    this.join(ws, player, true); // checks the name again, in case someone took it meanwhile
+  }
+
+  // Shuffles one question's options and works out where the right one landed
+  prepare(b) {
+    const order = b.options.map((_, i) => i);
+    for (let i = order.length - 1; i > 0; i--) {
+      const k = Math.floor(Math.random() * (i + 1));
+      [order[i], order[k]] = [order[k], order[i]];
+    }
+    return { q: b.q, options: order.map((i) => b.options[i]), correct: order.indexOf(b.correct) };
+  }
+
+  admit(ws, { name, emoji }, twin /* id of the disconnected player with this name, if any */) {
+    const { players } = this.game;
     const pid = twin ?? crypto.randomUUID().slice(0, 8); // same name after a disconnect = same score
     const key = crypto.randomUUID();
-    players[pid] = { name, emoji: clip(m.emoji, 8) || "🙂", key, adjust: players[pid]?.adjust ?? 0 };
+    players[pid] = { name, emoji, key, adjust: players[pid]?.adjust ?? 0 };
     ws.serializeAttachment({ role: "player", pid });
     this.send(ws, { t: "you", pid, key });
     this.sync();
+  }
+
+  // ---------- speed rounds: two players, five questions, first to finish wins ----------
+
+  startRace(wanted /* player ids you chose; empty spots are filled at random */) {
+    const g = this.game, online = this.online();
+    if (g.race && !g.race.winner) return;
+    const slide = this.slide();
+    if (g.phase === "live" && ANSWERED_TYPES.includes(slide?.type) && this.round()?.status === "open") return; // finish that question first
+    const racers = [...new Set(Array.isArray(wanted) ? wanted : [])].filter((id) => online.has(id)).slice(0, 2);
+    g.raceCounts ??= {};
+    while (racers.length < 2) {
+      // Random, but people who have raced least go first
+      const others = [...online].filter((id) => g.players[id] && !racers.includes(id));
+      if (!others.length) return;
+      const fewest = Math.min(...others.map((id) => g.raceCounts[id] ?? 0));
+      const pool = others.filter((id) => (g.raceCounts[id] ?? 0) === fewest);
+      racers.push(pool[Math.floor(Math.random() * pool.length)]);
+    }
+    // Five questions that haven't come up in an earlier race, until they run out
+    let fresh = this.bank.filter((b) => !(g.usedQuestions ?? []).includes(b.q));
+    if (fresh.length < RACE_LENGTH) { fresh = this.bank; g.usedQuestions = []; }
+    if (fresh.length < RACE_LENGTH) return;
+    const picks = shuffled(fresh.length).slice(0, RACE_LENGTH).map((i) => this.prepare(fresh[i]));
+    g.usedQuestions = [...(g.usedQuestions ?? []), ...picks.map((p) => p.q)];
+    for (const id of racers) g.raceCounts[id] = (g.raceCounts[id] ?? 0) + 1;
+    g.showScores = false;
+    g.race = {
+      id: crypto.randomUUID().slice(0, 8),
+      racers, questions: picks,
+      startAt: Date.now() + RACE_COUNTDOWN_MS,
+      lanes: Object.fromEntries(racers.map((id) => [id, { at: 0, wrong: [], frozenUntil: 0 }])), // at = questions finished
+      winner: null, seconds: 0,
+    };
+  }
+
+  raceAnswer(pid, m) {
+    const race = this.game.race, lane = race?.lanes[pid], now = Date.now();
+    if (!lane || race.winner || now < race.startAt || now < lane.frozenUntil || m.race !== race.id || m.at !== lane.at) return;
+    const question = race.questions[lane.at];
+    if (!Number.isInteger(m.v) || m.v < 0 || m.v >= question.options.length || lane.wrong.includes(m.v)) return;
+    if (m.v !== question.correct) {
+      lane.wrong.push(m.v);
+      lane.frozenUntil = now + RACE_FREEZE_MS;
+    } else {
+      lane.at++; lane.wrong = [];
+      if (lane.at === race.questions.length) {
+        race.winner = pid;
+        race.seconds = Math.round((now - race.startAt) / 100) / 10;
+        this.game.players[pid].adjust += RACE_POINTS;
+      }
+    }
+    this.sync();
+  }
+
+  // The question a racer is on right now
+  myRace(pid) {
+    const race = this.game.race, lane = race?.lanes[pid];
+    if (!lane || race.winner) return null;
+    const { q, options } = race.questions[lane.at];
+    return { at: lane.at, q, options, wrong: lane.wrong, frozen: Math.max(0, lane.frozenUntil - Date.now()) };
+  }
+
+  // What the TV and phones may know about the race. No right answers in here.
+  raceView() {
+    const { race, players } = this.game;
+    if (!race) return null;
+    return {
+      id: race.id, total: race.questions.length, points: RACE_POINTS, winner: race.winner, seconds: race.seconds,
+      startsIn: Math.max(0, race.startAt - Date.now()),
+      racers: race.racers.map((id) => ({ id, name: players[id]?.name, emoji: players[id]?.emoji, at: race.lanes[id].at, misses: race.lanes[id].wrong.length, q: race.questions[race.lanes[id].at]?.q ?? null })),
+    };
   }
 
   fromPlayer(pid, m) {
@@ -301,6 +432,9 @@ export class GameRoom extends DurableObject {
         if (ws.deserializeAttachment().role === "tv") this.send(ws, { t: "emote", e: m.e, name: g.players[pid].name });
       return;
     }
+
+    if (m.t === "raceAnswer") return this.raceAnswer(pid, m);
+    if (g.race) return; // slides are paused during a speed round
 
     const slide = this.slide();
     // m.slide guards against a tap that arrives just after the slide changed
@@ -346,6 +480,12 @@ export class GameRoom extends DurableObject {
     const g = this.game;
     // Stops a double-tap, or TV and remote pressed together, from skipping a slide
     if (["next", "skip", "prev"].includes(m.t) && m.step !== this.step()) return;
+    if (g.race && ["next", "skip", "prev", "goto", "redo", "verdict", "scores"].includes(m.t)) {
+      // Next closes a finished speed round and goes back to the slides
+      if (m.t !== "next" || !g.race.winner) return;
+      g.race = null;
+      return this.sync();
+    }
 
     switch (m.t) {
       case "next": this.next(); break;
@@ -371,6 +511,8 @@ export class GameRoom extends DurableObject {
         this.reveal();
         break;
       }
+      case "race": this.startRace(m.pids); break;
+      case "raceStop": g.race = null; break;
       case "scores": g.showScores = !g.showScores; break;
       case "emotes": g.emotes = !g.emotes; break;
       case "lock": g.locked = !g.locked; break;
@@ -384,6 +526,7 @@ export class GameRoom extends DurableObject {
         break;
       }
       case "kick":
+        if (g.race?.racers.includes(m.pid)) g.race = null;
         delete g.players[m.pid];
         for (const round of Object.values(g.rounds)) {
           delete round.answers[m.pid];
@@ -415,7 +558,7 @@ export class GameRoom extends DurableObject {
   round() { return this.game.rounds[this.game.slideId]; }
   // A plain first slide doubles as the waiting screen
   cover() { return this.game.phase === "lobby" && this.deck[0]?.type === "slide" ? this.deck[0] : null; }
-  step() { return `${this.game.phase}:${this.game.slideId}:${this.round()?.status}`; }
+  step() { return `${this.game.phase}:${this.game.slideId}:${this.round()?.status}${this.game.race ? `:race${this.game.race.id}${this.game.race.winner ? "done" : ""}` : ""}`; }
 
   show(slideId) {
     const g = this.game;
@@ -561,6 +704,7 @@ export class GameRoom extends DurableObject {
       msLeft: live && round.deadline && !revealed ? Math.max(0, round.deadline - Date.now()) : null,
       status: live ? round.status : null,
       buzz: live && round.buzz ? { id: round.buzz, name: g.players[round.buzz]?.name ?? "Someone", emoji: g.players[round.buzz]?.emoji ?? "🙂" } : null,
+      race: this.raceView(),
       joins: live ? Object.keys(round.joins ?? {}) : [], // ids of everyone who backed up the call
       slide: live ? {
         id: slide.id, type: slide.type, title: slide.title, text: slide.text, photo: slide.photo, full: slide.full, points: slide.points,
@@ -582,6 +726,7 @@ export class GameRoom extends DurableObject {
     const remote = {
       ...tv, answers: answerList(),
       secret: live ? { answer: this.answerText(slide, round), reveal: slide.reveal, notes: slide.notes, lie: this.isLie(slide, round) } : null,
+      bankSize: this.bank.length, raceLength: RACE_LENGTH,
       upNext: following ? { title: following.title, type: following.type } : null,
       deck: this.deck.map((s) => ({ id: s.id, title: s.title, type: s.type, done: g.rounds[s.id]?.status === "revealed" })),
     };
@@ -600,6 +745,7 @@ export class GameRoom extends DurableObject {
           ...common,
           me: { ...me, rank: 1 + players.filter((p) => p.score > me.score).length, of: players.length },
           myAnswer: live ? round.answers[pid] ?? null : null,
+          myRace: this.myRace(pid),
         });
       }
     }

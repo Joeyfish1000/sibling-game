@@ -127,3 +127,19 @@ export function stayAwake() {
   ask();
   document.addEventListener("visibilitychange", ask);
 }
+
+// Counts down in whole seconds: calls tick(3), tick(2), tick(1), then tick(0)
+export function countdown(
+  ms,    // time left
+  tick,  // called with each number
+  el     // stops by itself once this element leaves the page
+) {
+  const end = Date.now() + ms;
+  let shown = null;
+  const timer = setInterval(() => {
+    if (shown !== null && !el.isConnected) return clearInterval(timer);
+    const n = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+    if (n !== shown && n <= 3) { shown = n; tick(n); }
+    if (n === 0) clearInterval(timer);
+  }, 50);
+}

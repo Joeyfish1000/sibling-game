@@ -68,7 +68,26 @@ h1, h2 { font-family: var(--display); font-weight: 400; line-height: 1.1; text-w
 
 .buzzer.small { width: min(48vw, 26vh, 200px); font-size: 32px; box-shadow: 0 10px 0 var(--coral-dark), 0 16px 22px #0005; margin-bottom: 14px; }
 
+.gate { margin: auto 0; display: grid; gap: 16px; }
+.gate h1 { font-size: 28px; }
+.gate .hint, .lanes { color: var(--mist); font-weight: 700; }
+.gate .answers { margin: 0; }
+.back { background: none; color: var(--mist); padding: 12px; font-weight: 700; }
+.answer.struck { text-decoration: line-through; }
+
 /* ---------- TV ---------- */
+.race { padding: 2.6vw 3.6vw; display: flex; flex-direction: column; justify-content: space-between; gap: 1vw; min-height: 0; }
+.race h1 { font-size: 4.6vw; text-align: center; }
+.race > p { font-size: 1.7vw; text-align: center; font-weight: 700; color: var(--soft); }
+.lane { background: var(--pale); border-radius: 1.1vw; padding: 1.3vw 1.8vw; display: grid; gap: .8vw; }
+.lane.won { background: var(--aqua); }
+.lane p { font-size: 1.7vw; font-weight: 600; min-height: 1.4em; }
+.runner { display: flex; align-items: center; gap: 1vw; font-size: 2.3vw; }
+.runner .face { font-size: 3vw; line-height: 1; }
+.miss { color: var(--coral-dark); font-weight: 800; font-size: 1.7vw; margin-left: auto; }
+.pips { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: .6vw; }
+.pips i { height: 1.7vw; border-radius: .5vw; background: #fff; }
+.pips i.on { background: var(--teal); }
 .host { overflow: hidden; font-size: clamp(14px, 1.5vw, 34px); }
 .host #app { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr) 7.5vw; column-gap: 1.4vw; height: 100vh; padding: 2vh 2.4vw; gap: 2vh; }
 .top { display: flex; justify-content: space-between; align-items: baseline; font-weight: 700; color: var(--mist); }
@@ -162,6 +181,8 @@ h1, h2 { font-family: var(--display); font-weight: 400; line-height: 1.1; text-w
 .steps .btn { min-height: 66px; font-size: 20px; }
 .steps { align-items: center; margin: 0 -16px; padding-left: 16px; padding-right: 16px; }
 .steps .soft { color: var(--mist); font-weight: 600; }
+.steps .wide { grid-column: 1 / -1; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .rulings { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .rulings .btn { color: #fff; font-size: 19px; line-height: 1.2; padding: 10px; }
 .rulings .true { background: var(--teal); } .rulings .bs { background: var(--coral-dark); }

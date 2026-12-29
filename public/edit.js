@@ -120,6 +120,43 @@ function quickAdd() {
     } }, "Add them"), note);
 }
 
+// Questions for the join screen and speed rounds, one per line
+function questionBank() {
+  const note = h("p.soft", { role: "status" }, "");
+  const box = h("textarea.field", { rows: 14, "aria-label": "Questions about you, one per line", oninput: () => { note.textContent = "Not saved yet."; } });
+  const toLine = (b) => (b.speedOnly ? "! " : "") + [b.q, ...b.options.map((o, i) => (i === b.correct ? "*" : "") + o)].join(" | ");
+  let loaded = false;
+  const load = async () => {
+    if (loaded) return;
+    note.textContent = "Loading…";
+    try {
+      const { bank } = await (await api("/api/bank")).json();
+      box.value = bank.map(toLine).join("\n"); loaded = true;
+      note.textContent = `${bank.length} questions.`;
+    } catch { note.textContent = "Couldn't load them. Close this and open it again."; }
+  };
+  const saveBank = async () => {
+    if (!loaded) return;
+    const bank = [], bad = [];
+    box.value.split("\n").map((l) => l.trim()).filter(Boolean).forEach((line) => {
+      const speedOnly = line.startsWith("!");
+      const [q, ...options] = line.replace(/^!\s*/, "").split("|").map((p) => p.trim()).filter(Boolean);
+      const correct = options.findIndex((o) => o.startsWith("*"));
+      if (options.length < 2 || options.length > 6 || correct < 0) bad.push(q || line);
+      else bank.push({ q, options: options.map((o) => o.replace(/^\*\s*/, "")), correct, speedOnly });
+    });
+    if (bad.length) { note.textContent = `Not saved. Fix this one: "${bad[0]}". It needs 2 to 6 answers, with * before the right one.`; return; }
+    try {
+      const res = await api("/api/bank", { method: "PUT", body: JSON.stringify({ bank }) });
+      if (!res.ok) throw new Error();
+      note.textContent = `Saved ${bank.length} questions.`;
+    } catch { note.textContent = "Couldn't save. Try again."; }
+  };
+  return h("details.panel.bank", { ontoggle: (e) => { if (e.target.open) load(); } }, h("summary", {}, h("strong", {}, "Questions about Joey")),
+    h("p.soft", {}, "Used for the join question and speed rounds. One per line, with * before the right answer. Start a line with ! to keep it out of the join question."),
+    box, h("button.btn", { onclick: saveBank }, "Save questions"), note);
+}
+
 function powerpoint() {
   const note = h("p.soft", { role: "status" });
   return h("details.panel", {}, h("summary", {}, h("strong", {}, "Bring in PowerPoint slides")),
@@ -248,6 +285,6 @@ withLogin(async (t) => {
     list,
     h("section.panel", {}, h("h2", {}, "Add a slide"), h("p.soft", {}, "Goes after the slide you have open, or at the end."),
       h("div.adders", {}, Object.keys(HELP).map((type) => h("button", { onclick: () => insert([blank(type)]) }, TYPE_NAMES[type], h("small", {}, HELP[type]))))),
-    quickAdd(), powerpoint());
+    questionBank(), quickAdd(), powerpoint());
   draw();
 });

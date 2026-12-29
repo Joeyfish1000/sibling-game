@@ -38,6 +38,13 @@ A presentation clicker works too.
 
 After a practice run, press "Restart game" on the remote to clear the points.
 
+## Join question and speed rounds
+
+- Everyone has to get one question about you right before they get in. A miss gives them a different one.
+- Start a speed round from the remote: tap two players, or leave spots empty for random.
+  First to get 5 right wins 100 points. A wrong answer freezes you for 2 seconds.
+- Change the questions at /edit, under "Questions about Joey".
+
 ## Scoring
 
 - BS buzzer: +50 if right, -50 if wrong. Change the 50 per story in the editor.

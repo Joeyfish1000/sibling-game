@@ -1,8 +1,8 @@
 // The TV: your slideshow. Never shows an answer before you reveal it.
-import { h, connect, withLogin, logout, clock, stayAwake, EMOTES, LETTERS } from "./common.js";
+import { h, connect, withLogin, logout, clock, countdown, stayAwake, EMOTES, LETTERS } from "./common.js";
 
 const app = document.getElementById("app");
-let send, state, lastSlide = "", lastBody = "", lastStep = "", lastBuzz = null;
+let send, state, lastSlide = "", lastBody = "", lastStep = "", lastBuzz = null, lastRaceSteps = 0, lastRaceWon = false;
 
 // ---------- sound (made in the browser, no files needed) ----------
 let audio, muted = false;
@@ -107,6 +107,23 @@ function slideView(s) {
   return h("div.slide", { class: `${long} ${["slide", "story", "vote", "text", "number"].includes(slide.type) ? "center" : ""}` }, copy);
 }
 
+// Speed round: two lanes racing across the TV
+function raceView(s) {
+  const { race } = s, winner = race.racers.find((r) => r.id === race.winner);
+  let heading = h("h1", {}, winner ? `${winner.emoji} ${winner.name} wins!` : "Speed round!");
+  if (!winner && race.startsIn > 0) {
+    const count = h("span", {}, "Speed round!");
+    heading = h("h1", {}, count);
+    countdown(race.startsIn, (n) => { count.textContent = n || "GO!"; tone(n ? 440 : 880, 0, n ? 0.15 : 0.5, "triangle", 0.25); }, count);
+  }
+  return h("div.race", {}, heading,
+    race.racers.map((r) => h("div.lane", { class: r.id === race.winner ? "won" : "" },
+      h("div.runner", {}, h("span.face", {}, r.emoji), h("strong", {}, r.name), r.misses ? h("span.miss", {}, "Wrong!") : null),
+      h("div.pips", {}, [...Array(race.total)].map((_, i) => h("i", { class: i < r.at ? "on" : "" }))),
+      h("p", {}, winner ? "" : race.startsIn > 0 ? "Ready…" : r.q ?? ""))),
+    h("p", {}, winner ? `${race.seconds} seconds. +${race.points} points.` : `First to ${race.total} right wins ${race.points} points.`));
+}
+
 function draw(s) {
   state = s;
   if (!app.querySelector(".stage")) app.replaceChildren(h("div.top"), h("main.stage"), h("div.bar"),
@@ -119,11 +136,12 @@ function draw(s) {
     h("span", {}, waiting ? `${s.players.filter((p) => p.answered).length} of ${s.players.filter((p) => p.online).length} answered` : s.phase === "live" ? `${s.number} / ${s.total}` : ""));
 
   // Redraw the card only when its content changes, so animations don't restart
-  const body = JSON.stringify([s.step, s.slide, s.reveal, s.answers, s.buzz, s.showScores, s.title, s.cover, ((s.phase !== "live" && !s.cover) || s.showScores) && s.players]);
+  const body = JSON.stringify([s.step, s.slide, s.reveal, s.answers, s.buzz, s.showScores, s.title, s.cover, s.race && [s.race.racers, s.race.winner], ((s.phase !== "live" && !s.cover) || s.showScores) && s.players]);
   if (body !== lastBody) {
     lastBody = body;
     let view;
-    if (s.phase === "lobby") view = [s.cover ? slideView({ slide: s.cover, reveal: null }) : lobby(s)];
+    if (s.race) view = [raceView(s)];
+    else if (s.phase === "lobby") view = [s.cover ? slideView({ slide: s.cover, reveal: null }) : lobby(s)];
     else if (s.phase === "end") view = [board(s, s.players[0] ? "Final scores" : "The end")];
     else view = [
       slideView(s),
@@ -133,9 +151,9 @@ function draw(s) {
     ];
     stage.replaceChildren(...view.filter(Boolean));
     const current = s.cover ?? s.slide;
-    stage.classList.toggle("bare", !!(current?.full && current.photo && !s.reveal && s.phase !== "end")); // picture slides get no card behind them
-    app.classList.toggle("noscan", s.phase === "lobby" && !s.cover); // the big QR code is already showing
-    const slideKey = `${s.phase}${current?.id}`;
+    stage.classList.toggle("bare", !!(!s.race && current?.full && current.photo && !s.reveal && s.phase !== "end")); // picture slides get no card behind them
+    app.classList.toggle("noscan", s.phase === "lobby" && !s.cover && !s.race); // the big QR code is already showing
+    const slideKey = s.race ? s.race.id : `${s.phase}${current?.id}`;
     if (slideKey !== lastSlide) { lastSlide = slideKey; stage.classList.remove("enter"); void stage.offsetWidth; stage.classList.add("enter"); }
   }
 
@@ -150,11 +168,16 @@ function draw(s) {
     class: [!p.online && "off", p.result ? (p.result.delta > 0 ? "up" : p.result.delta < 0 ? "down" : "") : p.answered && "in"].filter(Boolean).join(" "),
   }, p.emoji, p.name, h("b", {}, String(p.score)))));
 
+  const steps = s.race ? s.race.racers.reduce((sum, r) => sum + r.at, 0) : 0;
+  if (steps > lastRaceSteps && !s.race.winner) sounds.pop();
+  if (s.race?.winner && !lastRaceWon) sounds.win();
+  lastRaceSteps = steps; lastRaceWon = !!s.race?.winner;
+
   if (s.buzz && s.status === "open" && s.buzz.id !== lastBuzz) sounds.buzz();
-  if (lastStep && s.step !== lastStep) { if (s.phase === "end") sounds.win(); else if (s.reveal && s.slide.type !== "slide") sounds.reveal(); }
+  if (lastStep && s.step !== lastStep && !s.race && !lastStep.includes(":race")) { if (s.phase === "end") sounds.win(); else if (s.reveal && s.slide.type !== "slide") sounds.reveal(); }
   lastBuzz = s.status === "open" ? s.buzz?.id ?? null : null;
   lastStep = s.step;
-  go.textContent = s.phase === "lobby" ? "Start" : s.willReveal ? "Reveal" : "Next ▶";
+  go.textContent = s.race ? (s.race.winner ? "Back to slides" : "Racing…") : s.phase === "lobby" ? "Start" : s.willReveal ? "Reveal" : "Next ▶";
 }
 
 function emote({ e, name }) {

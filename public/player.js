@@ -1,5 +1,5 @@
 // What your siblings see on their phones.
-import { h, connect, store, clock, stayAwake, EMOTES, FACES, NAMES, LETTERS } from "./common.js";
+import { h, connect, store, clock, countdown, stayAwake, EMOTES, FACES, NAMES, LETTERS } from "./common.js";
 
 const app = document.getElementById("app");
 let send;
@@ -11,7 +11,11 @@ let other = who !== "" && !NAMES.includes(who);    // true = typing a name inste
 let onTaken = () => {};                            // refreshes the name buttons
 let taken = [];                                    // names already playing on another phone
 
-function joinScreen({ title, locked }) {
+let joinInfo = {}; // remembered so "Go back" can redraw the join screen
+
+function joinScreen(info) {
+  joinInfo = info;
+  const { title, locked } = info;
   lastKey = "";
   const typed = h("input.field", { maxlength: 14, placeholder: "Type your name", "aria-label": "Your name", autocomplete: "given-name",
     value: other ? who : "", oninput: (e) => { who = e.target.value.trim(); refresh(); } });
@@ -53,6 +57,47 @@ function joinScreen({ title, locked }) {
   // Scroll the grid so the current pick is visible
   const current = faces.querySelector("[aria-pressed=true]");
   faces.scrollTop = current.offsetTop - faces.offsetTop - faces.clientHeight / 2 + current.clientHeight / 2;
+}
+
+// One question about Joey stands between them and the game
+function gateScreen({ q, options, missed }) {
+  app.replaceChildren(h("div.gate", {},
+    h("p.hint", {}, missed ? "Nope! Try this one instead." : "Prove you know Joey to get in."),
+    h("h1", {}, q),
+    h("div.answers", {}, options.map((o, i) => h("button.answer", { onclick: (e) => {
+      for (const b of e.currentTarget.parentElement.children) b.disabled = true;
+      send({ t: "gateAnswer", q, v: i });
+    } }, h("span.letter", {}, LETTERS[i]), o))),
+    h("button.back", { onclick: () => joinScreen(joinInfo) }, "Go back")));
+  if (missed) navigator.vibrate?.([60, 60, 60]);
+}
+
+// Speed round: racers get questions, everyone else watches
+function raceScreen(s) {
+  const { race, myRace } = s;
+  const racing = race.racers.some((r) => r.id === s.me.id);
+  if (race.winner) {
+    const winner = race.racers.find((r) => r.id === race.winner);
+    return h("div.mid", {}, h("h1.verdict", { class: winner.id === s.me.id ? "good" : "" }, winner.id === s.me.id ? "You won!" : `${winner.name} won`),
+      h("p.hint", {}, racing && winner.id !== s.me.id ? "So close." : `${race.seconds} seconds. +${race.points}`));
+  }
+  if (!racing) return h("div.mid", {}, h("h1", {}, race.racers.map((r) => r.name).join(" vs ")), h("p.hint", {}, "Speed round! Watch the TV and cheer them on."));
+  if (race.startsIn > 0) {
+    const count = h("h1.verdict.good", {}, "Get ready");
+    countdown(race.startsIn, (n) => { if (n) count.textContent = n; else { lastKey = ""; draw({ ...s, race: { ...race, startsIn: 0 } }); } }, count);
+    return h("div.mid", {}, h("h1", {}, "Speed round!"), count, h("p.hint", {}, `First to get ${race.total} right wins. A wrong answer freezes you for 2 seconds.`));
+  }
+  const drawnAt = Date.now();
+  const buttons = myRace.options.map((o, i) => h("button.answer", { disabled: myRace.wrong.includes(i) || myRace.frozen > 0, class: myRace.wrong.includes(i) ? "struck" : "", onclick: () => {
+    if (Date.now() - drawnAt < 250) return; // ignores a double-tap carried over from the last question
+    send({ t: "raceAnswer", race: race.id, at: myRace.at, v: i });
+  } }, h("span.letter", {}, LETTERS[i]), o));
+  const note = h("p.sent", {}, myRace.frozen > 0 ? "Wrong! Frozen…" : "");
+  if (myRace.frozen > 0) {
+    navigator.vibrate?.(200);
+    setTimeout(() => { note.textContent = ""; buttons.forEach((b, i) => { b.disabled = myRace.wrong.includes(i); }); }, myRace.frozen + 60);
+  }
+  return [h("p.hint.lanes"), h("h1", {}, myRace.q), h("div.answers", {}, buttons), note];
 }
 
 // ---------- one function per kind of slide ----------
@@ -138,6 +183,7 @@ function revealScreen(s) {
 }
 
 function content(s) {
+  if (s.race) return raceScreen(s);
   if (s.phase === "lobby") return h("div.mid", {}, h("h1", {}, "You're in!"), h("p.hint", {}, "Try an emote while you wait."));
   if (s.phase === "end") return h("div.mid", {}, h("h1.verdict.good", {}, s.me.rank === 1 ? "You won!" : `#${s.me.rank} of ${s.me.of}`), h("p.hint", {}, `${s.me.score} points`));
   if (s.reveal) return s.slide.type === "slide" ? null : revealScreen(s);
@@ -149,7 +195,7 @@ function content(s) {
 function draw(s) {
   if (!awake) { awake = true; stayAwake(); }
   // Redraw the middle only when something changed for *this* player
-  const key = JSON.stringify([s.step, s.myAnswer, s.buzz?.id, s.joins.includes(s.me.id), s.me.result, s.reveal, s.phase === "end" && [s.me.rank, s.me.of, s.me.score], s.slide]);
+  const key = JSON.stringify([s.step, s.myRace?.at, s.myRace?.wrong, s.race && !s.race.startsIn, s.myAnswer, s.buzz?.id, s.joins.includes(s.me.id), s.me.result, s.reveal, s.phase === "end" && [s.me.rank, s.me.of, s.me.score], s.slide]);
   let play = app.querySelector(".play");
   if (!play) {
     app.replaceChildren(h("div.me"), play = h("main.play"), h("div.emotes", {}, EMOTES.map((e, i) =>
@@ -159,6 +205,9 @@ function draw(s) {
   app.querySelector(".me").replaceChildren(h("span.avatar", {}, s.me.emoji), h("span", {}, s.me.name), h("span.pts", {}, String(s.me.score)));
   app.querySelector(".emotes").hidden = !s.emotes;
   if (key !== lastKey) { lastKey = key; play.replaceChildren(...[content(s)].flat(9).filter(Boolean)); }
+  // Updated separately, so your rival's progress never redraws your buttons
+  const lanes = play.querySelector(".lanes");
+  if (lanes && s.race) lanes.textContent = s.race.racers.map((r) => `${r.id === s.me.id ? "You" : r.name} ${r.at}/${s.race.total}`).join("  ·  ");
 }
 
 send = connect(
@@ -167,6 +216,7 @@ send = connect(
     if (m.t === "taken") { taken = m.names; if (app.querySelector(".join")) onTaken(); }
     if (m.t === "needJoin") joinScreen(m);
     if (m.t === "you") { store.set("pid", m.pid); store.set("key", m.key); }
-    if (m.t === "joinError") { const el = document.getElementById("error"); if (el) el.textContent = m.error; }
+    if (m.t === "gate") gateScreen(m);
+    if (m.t === "joinError") { if (app.querySelector(".gate")) joinScreen(joinInfo); const el = document.getElementById("error"); if (el) el.textContent = m.error; }
     if (m.t === "state") draw(m);
   });
