@@ -6,7 +6,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { STARTER } from "./starter.js";
 import { DRAFT } from "./draft.js";
-import { QUESTIONS } from "./questions.js";
+import { QUESTIONS, JOIN_QUESTIONS } from "./questions.js";
 
 const TYPES = ["slide", "story", "vote", "choice", "text", "number", "order"];
 const ANSWERED_TYPES = ["vote", "choice", "text", "number", "order"]; // everyone submits an answer
@@ -117,6 +117,13 @@ export class GameRoom extends DurableObject {
     this.game = this.read("game") ?? newGame();
     if (!this.read("draft2")) this.loadDraft();
     this.bank = this.read("bank") ?? QUESTIONS;
+    if (!this.read("joinTen")) { // one time only: applies the ten join questions to a list saved in the editor
+      if (this.read("bank") && this.bank.some((b) => JOIN_QUESTIONS.has(b.q))) {
+        for (const b of this.bank) b.speedOnly = !JOIN_QUESTIONS.has(b.q);
+        this.write("bank", this.bank);
+      }
+      this.write("joinTen", true);
+    }
     this.inkCache = new Map(); // drawing name → strokes
     this.lastSurface = null;   // drawing the TVs were last sent
     this.emoteTimes = new Map(); // playerId → recent emote times, for rate limiting
@@ -512,7 +519,9 @@ export class GameRoom extends DurableObject {
     const g = this.game, cover = this.cover();
     if (g.board) return "board";
     if (g.race) return "race";
-    if (g.phase === "live") return `slide:${g.slideId}${this.round()?.status === "revealed" ? ":revealed" : ""}`;
+    // Stories and votes keep the slide up at the reveal, so their drawing stays too
+    const relaid = this.round()?.status === "revealed" && !["story", "vote"].includes(this.slide()?.type);
+    if (g.phase === "live") return `slide:${g.slideId}${relaid ? ":revealed" : ""}`;
     return cover ? `slide:${cover.id}` : g.phase;
   }
   ink(key) {

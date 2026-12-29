@@ -2,7 +2,11 @@
 // This is only the starting list. After the first launch, edit them at /edit.
 //
 // Each line: [question, RIGHT answer, wrong, wrong, wrong]
-const ANYWHERE = [
+
+// The join question always comes from these ten. Speed rounds can use them too.
+const JOIN = [
+  ["What is Joey's full legal name?", "Joseph Charles Kaneski", "Joseph Michael Kaneski", "Joseph James Kaneski", "Joseph Robert Kaneski"],
+  ["What is Joey's exact date of birth?", "07/04/2008", "07/14/2008", "06/24/2008", "07/04/2007"],
   ["How tall is Joey?", "6'0", "5'8", "5'10", "6'3"],
   ["What color are Joey's eyes?", "Hazel", "Blue", "Green", "Brown"],
   ["What is Joey's natural hair color?", "Brown", "Black", "Blond", "Red"],
@@ -11,6 +15,10 @@ const ANYWHERE = [
   ["Which elementary schools did Joey attend?", "Roslund or Mehoopany", "Evans Falls or Mill City", "Roslund or Mill City", "Evans Falls or Mehoopany"],
   ["What high school did Joey graduate from?", "Tunkhannock", "Wyalusing", "Lackawanna Trail", "Dallas"],
   ["What year did Joey graduate high school?", "2026", "2024", "2025", "2027"],
+];
+
+// Speed rounds only
+const SPEED_ONLY = [
   ["What was Joey's very first job?", "Tech Department", "Library", "Grocery store", "Fast food"],
   ["Does Joey drink coffee?", "Yes", "No"],
   ["Does Joey wear glasses or contact lenses?", "No", "Yes"],
@@ -59,11 +67,6 @@ const ANYWHERE = [
   ["What is Joey's go-to karaoke song?", "Tequila", "Bohemian Rhapsody", "Sweet Caroline", "Mr. Brightside"],
 ];
 
-// Never used at the join screen, because anyone who finds the website can see that
-const SPEED_ONLY = [
-  ["What is Joey's full legal name?", "Joseph Charles Kaneski", "Joseph Michael Kaneski", "Joseph James Kaneski", "Joseph Robert Kaneski"],
-  ["What is Joey's exact date of birth?", "07/04/2008", "07/14/2008", "06/24/2008", "07/04/2007"],
-];
-
 const build = (speedOnly) => ([q, ...options]) => ({ q, options, correct: 0, speedOnly }); // options are shuffled when asked
-export const QUESTIONS = [...ANYWHERE.map(build(false)), ...SPEED_ONLY.map(build(true))];
+export const QUESTIONS = [...JOIN.map(build(false)), ...SPEED_ONLY.map(build(true))];
+export const JOIN_QUESTIONS = new Set(JOIN.map(([q]) => q));

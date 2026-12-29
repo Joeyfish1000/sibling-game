@@ -5,36 +5,7 @@ const app = document.getElementById("app");
 // The remote shows a live copy of this page to draw on: /host?mirror
 const mirror = new URLSearchParams(location.search).has("mirror");
 if (mirror) document.documentElement.classList.add("mirror");
-let send, state, lastSlide = "", lastBody = "", lastStep = "", lastBuzz = null, lastRaceSteps = 0, lastRaceWon = false;
-
-// ---------- sound (made in the browser, no files needed) ----------
-let audio, muted = mirror;
-const hint = h("div.sound", {}, "Click anywhere for sound");
-function wakeAudio() {
-  audio ??= new AudioContext();
-  audio.resume().then(() => { hint.hidden = true; });
-}
-function tone(
-  freq,           // pitch in Hz
-  at,             // seconds from now
-  length,         // seconds
-  type = "square",// wave shape: square, sawtooth, triangle, sine
-  volume = 0.12   // 0 to 1
-) {
-  if (muted || audio?.state !== "running") return;
-  const osc = audio.createOscillator(), gain = audio.createGain(), t = audio.currentTime + at;
-  osc.type = type; osc.frequency.value = freq;
-  gain.gain.setValueAtTime(volume, t);
-  gain.gain.exponentialRampToValueAtTime(0.001, t + length);
-  osc.connect(gain).connect(audio.destination);
-  osc.start(t); osc.stop(t + length);
-}
-const sounds = {
-  buzz: () => { tone(130, 0, 0.7, "sawtooth", 0.25); tone(98, 0, 0.7, "square", 0.2); },
-  reveal: () => [523, 659, 784].forEach((f, i) => tone(f, i * 0.09, 0.3, "triangle", 0.2)),
-  win: () => [523, 523, 523, 698, 880, 1047].forEach((f, i) => tone(f, i * 0.14, 0.4, "triangle", 0.22)),
-  pop: () => tone(700, 0, 0.08, "sine", 0.08),
-};
+let send, state, lastSlide = "", lastBody = "";
 
 // ---------- pen ----------
 const canvas = h("canvas.ink"), paper = canvas.getContext("2d");
@@ -132,20 +103,10 @@ const names = (s) => Object.fromEntries(s.players.map((p) => [p.id, p]));
 function revealParts(s) {
   const { slide, reveal, answers } = s, who = names(s);
   const parts = [];
-  if (slide.type === "story" || slide.type === "vote") parts.push(h("div.stamp", { class: reveal.lie ? "bs" : "" }, reveal.lie ? "BS!" : "TRUE"));
-  if (slide.type === "story") {
-    const caller = s.buzz && who[s.buzz.id];
-    parts.push(h("p", {}, h("strong", {}, !s.buzz ? "Nobody caught it." :
-      `${s.buzz.name} called it${reveal.lie ? " and got it right" : " and got it wrong"}: ${caller?.result ? (caller.result.delta >= 0 ? "+" : "−") + Math.abs(caller.result.delta) : ""}`)));
-    if (s.joins.length) parts.push(h("div.guesses", {}, s.joins.filter((id) => who[id]).map((id) => {
-      const d = who[id].result?.delta ?? 0;
-      return h("span.guess", { class: d > 0 ? "ok" : "" }, `${who[id].emoji} ${who[id].name} joined in: ${d < 0 ? "−" : "+"}${Math.abs(d)}`);
-    })));
-  }
   if (slide.type === "text" || slide.type === "number") parts.push(h("div.answerbig", {}, reveal.answer));
   if (slide.type === "order") parts.push(h("ol.ordered", {}, reveal.items.map((item, i) => h("li", {}, h("b", {}, String(i + 1)), item))));
   if (reveal.text) parts.push(h("p", {}, reveal.text));
-  if (["vote", "text", "number"].includes(slide.type)) {
+  if (["text", "number"].includes(slide.type)) {
     const list = [...answers];
     if (slide.type === "number") list.sort((a, b) => Math.abs(a.v - Number(reveal.answer)) - Math.abs(b.v - Number(reveal.answer)));
     parts.push(h("div.guesses", {}, list.map((a) => h("span.guess", { class: a.result?.ok ? "ok" : "" }, `${who[a.id]?.emoji ?? ""} ${who[a.id]?.name ?? ""}: ${a.text}`))));
@@ -161,7 +122,14 @@ function options(s) {
       s.reveal ? h("span.who", {}, s.answers.filter((a) => a.v === i).map((a) => who[a.id]?.emoji)) : null)));
 }
 
+// Stories and votes: the slide stays exactly as it was, with a giant stamp on top
+const stamped = (s) => !!s.reveal && ["story", "vote"].includes(s.slide?.type);
+const stampView = (reveal) => h("div.ruling", {},
+  h("div.bigstamp", { class: reveal.lie ? "bs" : "" }, reveal.lie ? "BS!" : "TRUE"),
+  reveal.text ? h("p", {}, reveal.text) : null); // only if you wrote something for the reveal
+
 function slideView(s) {
+  if (stamped(s)) return slideView({ ...s, reveal: null, slide: { ...s.slide, photo: s.reveal.photo || s.slide.photo } });
   const { slide, reveal } = s;
   const photo = (reveal && reveal.photo) || slide.photo;
   if (slide.full && photo && !reveal) return img(photo, "full");
@@ -184,7 +152,7 @@ function raceView(s) {
   if (!winner && race.startsIn > 0) {
     const count = h("span", {}, "Speed round!");
     heading = h("h1", {}, count);
-    countdown(race.startsIn, (n) => { count.textContent = n || "GO!"; tone(n ? 440 : 880, 0, n ? 0.15 : 0.5, "triangle", 0.25); }, count);
+    countdown(race.startsIn, (n) => { count.textContent = n || "GO!"; }, count);
   }
   return h("div.race", {}, heading,
     race.racers.map((r) => h("div.lane", { class: r.id === race.winner ? "won" : "" },
@@ -219,12 +187,13 @@ function draw(s) {
       slideView(s),
       s.buzz && s.status === "open" ? h("div.called", {}, h("div.face", {}, s.buzz.emoji), h("h1", {}, `${s.buzz.name} calls BS!`), h("p", {}, "Join in on your phone, or stay out of it."), h("div.joiners")) : null,
       s.status === "open" ? clock("div.bigclock", s.msLeft) : null,
+      stamped(s) ? stampView(s.reveal) : null,
       s.showScores ? board(s, "Scores") : null,
     ];
     canvas.hidden = !s.board && (s.showScores || (!!s.buzz && s.status === "open")); // ink stays under pop-ups
     stage.replaceChildren(...view.filter(Boolean), canvas);
     const current = s.cover ?? s.slide;
-    stage.classList.toggle("bare", !!(!s.race && !s.board && current?.full && current.photo && !s.reveal && s.phase !== "end")); // picture slides get no card behind them
+    stage.classList.toggle("bare", !!(!s.race && !s.board && current?.full && current.photo && (!s.reveal || stamped(s)) && s.phase !== "end")); // picture slides get no card behind them
     app.classList.toggle("noscan", s.phase === "lobby" && !s.cover && !s.race); // the big QR code is already showing
     const slideKey = s.board ? "board" : s.race ? s.race.id : `${s.phase}${current?.id}`;
     if (slideKey !== lastSlide) { lastSlide = slideKey; stage.classList.remove("enter"); void stage.offsetWidth; stage.classList.add("enter"); }
@@ -235,27 +204,16 @@ function draw(s) {
   const joiners = stage.querySelector(".joiners"), who = names(s);
   if (joiners) for (const id of s.joins) if (who[id] && !joiners.querySelector(`[data-id="${id}"]`)) {
     joiners.append(h("span", { "data-id": id }, `${who[id].emoji} ${who[id].name}`));
-    sounds.pop();
   }
 
   bar.replaceChildren(...s.players.map((p) => h("span.chip", {
     class: [!p.online && "off", p.result ? (p.result.delta > 0 ? "up" : p.result.delta < 0 ? "down" : "") : p.answered && "in"].filter(Boolean).join(" "),
   }, p.emoji, p.name, h("b", {}, String(p.score)))));
 
-  const steps = s.race ? s.race.racers.reduce((sum, r) => sum + r.at, 0) : 0;
-  if (steps > lastRaceSteps && !s.race.winner) sounds.pop();
-  if (s.race?.winner && !lastRaceWon) sounds.win();
-  lastRaceSteps = steps; lastRaceWon = !!s.race?.winner;
-
-  if (s.buzz && s.status === "open" && s.buzz.id !== lastBuzz) sounds.buzz();
-  if (lastStep && s.step !== lastStep && !s.race && !lastStep.includes(":race")) { if (s.phase === "end") sounds.win(); else if (s.reveal && s.slide.type !== "slide") sounds.reveal(); }
-  lastBuzz = s.status === "open" ? s.buzz?.id ?? null : null;
-  lastStep = s.step;
   go.textContent = s.board ? "Close whiteboard" : s.race ? (s.race.winner ? "Back to slides" : "Racing…") : s.phase === "lobby" ? "Start" : s.willReveal ? "Reveal" : "Next ▶";
 }
 
 function emote({ e, name }) {
-  sounds.pop();
   const el = h("div.float", { style: `left:${4 + Math.random() * 86}vw` }, EMOTES[e], h("small", {}, name));
   document.body.append(el);
   setTimeout(() => el.remove(), 3300);
@@ -265,18 +223,15 @@ function emote({ e, name }) {
 const step = (t /* "next" or "prev" */) => state && send({ t, step: state.step });
 const fullscreen = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.();
 const go = h("button.go", { onclick: () => step("next") }, "Start");
-const mute = h("button", { onclick: () => { muted = !muted; mute.textContent = muted ? "Sound off" : "Sound on"; } }, "Sound on");
 const controls = h("div.controls.idle", {},
   h("button", { onclick: () => step("prev"), "aria-label": "Back" }, "◀"), go,
-  h("button", { onclick: () => send({ t: "scores" }) }, "Scores"), mute,
+  h("button", { onclick: () => send({ t: "scores" }) }, "Scores"),
   h("button", { onclick: fullscreen }, "Full screen"), h("a", { href: "/edit" }, "Edit slides"));
 
 let idle;
 document.addEventListener("mousemove", () => { controls.classList.remove("idle"); clearTimeout(idle); idle = setTimeout(() => controls.classList.add("idle"), 2200); });
-document.addEventListener("pointerdown", wakeAudio);
 document.addEventListener("keydown", (e) => {
   if (mirror || !send || e.target.matches("input") || e.repeat || e.ctrlKey || e.metaKey) return;
-  wakeAudio();
   const isButton = e.target.matches("button, a");
   // Same keys as PowerPoint, so a presentation clicker works too
   if (["ArrowRight", "PageDown"].includes(e.key) || (!isButton && [" ", "Enter"].includes(e.key))) { e.preventDefault(); step("next"); }
@@ -286,7 +241,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 withLogin((token) => {
-  if (!mirror) document.body.append(controls, hint);
+  if (!mirror) document.body.append(controls);
   stayAwake();
   let sent = ""; // screen size last reported
   const report = () => {

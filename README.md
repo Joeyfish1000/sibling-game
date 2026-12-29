@@ -29,7 +29,7 @@ If PowerShell says scripts are disabled, use Command Prompt instead.
 
 ## On the night
 
-1. Open /host on the TV computer, click once for sound, press F for full screen.
+1. Open /host on the TV computer, press F for full screen.
 2. Open /remote on your phone. Don't let anyone see it: it shows the answers.
 3. Your first slide shows with a small QR code beside it. When everyone's in, press Start.
 
@@ -46,7 +46,7 @@ After a practice run, press "Restart game" on the remote to clear the points.
 
 ## Join question and speed rounds
 
-- Everyone has to get one question about you right before they get in. A miss gives them a different one.
+- Everyone has to get one of the ten join questions right before they get in. A miss gives them a different one.
 - Start a speed round from the remote: tap two players, or leave spots empty for random.
   First to get 5 right wins 100 points. A wrong answer freezes you for 2 seconds.
 - Change the questions at /edit, under "Questions about Joey".
