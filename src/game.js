@@ -18,6 +18,7 @@ const RACE_COUNTDOWN_MS = 4000;   // 3, 2, 1, go
 const RACE_FREEZE_MS = 2000;      // time lost for a wrong answer
 const TIMER_GRACE_MS = 1500;  // forgives slow wifi when the clock hits zero
 const MAX_IMAGE_BYTES = 1_900_000;
+const MAX_INK_POINTS = 60_000; // most drawing kept per slide
 
 // ---------- small helpers ----------
 
@@ -71,10 +72,13 @@ function cleanSlide(raw /* one slide from the editor */) {
     points: wholeNumber(raw.points, 0, 10000, raw.type === "story" ? 50 : 100), // BS buzzer stories default to 50
     seconds: wholeNumber(raw.seconds, 0, 600, 0), // 0 = no timer
   };
+  // What a wrong answer costs. A false BS call costs the full points unless you change it.
+  s.penalty = wholeNumber(raw.penalty, 0, 10000, s.type === "story" ? s.points : 0);
+  if (s.type === "story") s.joinIn = raw.joinIn !== false; // may others back up a BS call?
   if (s.type === "story" || s.type === "vote") s.lie = !!raw.lie;
   if (s.type === "choice") {
     s.options = (raw.options ?? []).slice(0, 6).map((o) => clip(o, 120));
-    s.correct = wholeNumber(raw.correct, 0, Math.max(0, s.options.length - 1), 0);
+    s.correct = wholeNumber(raw.correct, -1, Math.max(0, s.options.length - 1), 0); // -1 = pick it live on the remote
   }
   if (s.type === "text") s.accept = (raw.accept ?? []).slice(0, 20).map((a) => clip(a, 120)).filter(Boolean);
   if (s.type === "number") s.number = Number.isFinite(Number(raw.number)) ? Number(raw.number) : 0;
@@ -86,6 +90,7 @@ const newGame = () => ({
   phase: "lobby",     // lobby → live → end
   slideId: null,      // slide on screen
   showScores: false,  // scoreboard overlay on the TV
+  board: false,       // true = TV shows the whiteboard
   emotes: true,       // can phones send emotes?
   locked: false,      // true = no new players
   players: {},        // playerId → { name, emoji, key, adjust }
@@ -101,7 +106,7 @@ export class GameRoom extends DurableObject {
     this.sql = ctx.storage.sql;
     this.sql.exec("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS images (id TEXT PRIMARY KEY, type TEXT, data BLOB, at INTEGER)");
-    this.deck = this.read("deck") ?? STARTER.map(cleanSlide);
+    this.deck = (this.read("deck") ?? STARTER).map(cleanSlide); // also fills in settings added by updates
     if (!this.read("deck")) this.write("deck", this.deck); // keeps slide ids stable
     if (!this.read("storyPoints50")) { // one time only: stories saved at the old default of 100 become 50
       for (const s of this.deck) if (s.type === "story" && s.points === 100) s.points = 50;
@@ -110,8 +115,10 @@ export class GameRoom extends DurableObject {
     }
     this.title = this.read("title") ?? "Call My BS";
     this.game = this.read("game") ?? newGame();
-    if (!this.read("draft1")) this.loadDraft();
+    if (!this.read("draft2")) this.loadDraft();
     this.bank = this.read("bank") ?? QUESTIONS;
+    this.inkCache = new Map(); // drawing name → strokes
+    this.lastSurface = null;   // drawing the TVs were last sent
     this.emoteTimes = new Map(); // playerId → recent emote times, for rate limiting
     // Answers keep-alive pings without waking the room (saves free-plan usage)
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
@@ -125,22 +132,27 @@ export class GameRoom extends DurableObject {
     this.sql.exec("INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)", key, JSON.stringify(value));
   }
 
-  // Runs once: puts the first-draft slides at the front and clears out untouched examples.
-  // Slides you made yourself are kept, after the draft.
+  // Runs once: swaps the earlier draft for the new presentation.
+  // Settings you changed on a slide carry over when the new deck has a slide with the same title.
   loadDraft() {
     const print = (s) => JSON.stringify({ ...cleanSlide(s), id: "" }); // compares slides, ignoring ids
     const examples = new Set(STARTER.map(print));
-    const draft = DRAFT.map(({ image, ...slide }) => {
-      const id = crypto.randomUUID(); // unguessable, so photos can't be browsed
-      this.sql.exec("INSERT INTO images (id, type, data, at) VALUES (?, ?, ?, ?)", id, "image/webp", image, Date.now());
-      return cleanSlide({ ...slide, photo: id, full: true });
+    // Only the earlier draft used WebP pictures; anything uploaded in the editor is a JPG
+    const oldPhotos = new Set(this.sql.exec("SELECT id FROM images WHERE type = 'image/webp'").toArray().map((r) => r.id));
+    const old = this.deck.filter((s) => oldPhotos.has(s.photo));
+    const fresh = DRAFT.map((slide) => {
+      const before = old.find((s) => s.title === slide.title);
+      return cleanSlide({ ...slide, ...before, id: undefined, photo: slide.photo, full: true });
     });
-    this.deck = [...draft, ...this.deck.filter((s) => !examples.has(print(s)))];
+    const titles = new Set(DRAFT.map((s) => s.title));
+    // Kept, after the new deck: slides you made, and old slides you had turned into questions
+    const kept = this.deck.filter((s) => !examples.has(print(s)) && (!oldPhotos.has(s.photo) || (ANSWERED_TYPES.includes(s.type) && !titles.has(s.title))));
+    this.deck = [...fresh, ...kept];
     if (this.game.phase === "live" && !this.slide()) this.game.phase = "lobby";
     this.write("deck", this.deck);
     this.write("game", this.game);
     this.write("deckRev", crypto.randomUUID());
-    this.write("draft1", true);
+    this.write("draft2", true);
   }
 
   // ---------- web requests ----------
@@ -193,7 +205,18 @@ export class GameRoom extends DurableObject {
       if (body.rev !== this.read("deckRev")) return json({ error: "Slides changed somewhere else" }, 409);
       const rev = crypto.randomUUID();
       this.write("deckRev", rev);
+      const before = new Map(this.deck.map((s) => [s.id, s]));
       this.deck = body.deck.slice(0, 200).map(cleanSlide);
+      // Changing what a slide asks wipes its answers, since they no longer fit
+      for (const s of this.deck) {
+        const was = before.get(s.id), round = this.game.rounds[s.id];
+        if (!was || !round) continue;
+        const resized = was.options?.length !== s.options?.length || was.items?.length !== s.items?.length;
+        if (was.type !== s.type || (resized && round.status === "open")) {
+          delete this.game.rounds[s.id];
+          if (this.game.phase === "live" && this.game.slideId === s.id) this.show(s.id);
+        }
+      }
       this.title = clip(body.title, 60) || "Call My BS";
       this.write("deck", this.deck);
       this.write("title", this.title);
@@ -262,7 +285,7 @@ export class GameRoom extends DurableObject {
     if (m.t === "join") return this.join(ws, m);
     if (m.t === "gateAnswer") return this.answerGate(ws, m);
     if (who.role === "player") return this.fromPlayer(who.pid, m);
-    if (who.role === "tv" || who.role === "remote") return this.fromHost(m);
+    if (who.role === "tv" || who.role === "remote") return this.fromHost(m, ws);
   }
   webSocketClose(ws) {
     try { ws.close(); } catch {}
@@ -276,6 +299,9 @@ export class GameRoom extends DurableObject {
     if (m.role === "tv" || m.role === "remote") {
       if (!this.validToken(m.token)) return this.send(ws, { t: "denied" });
       ws.serializeAttachment({ role: m.role });
+      this.sync();
+      if (m.role === "tv") this.sendInk(ws);
+      return;
     } else {
       // A returning phone proves who it is with the private key from when it joined
       const player = Object.hasOwn(this.game.players, m.pid ?? "") ? this.game.players[m.pid] : null;
@@ -372,6 +398,7 @@ export class GameRoom extends DurableObject {
     g.usedQuestions = [...(g.usedQuestions ?? []), ...picks.map((p) => p.q)];
     for (const id of racers) g.raceCounts[id] = (g.raceCounts[id] ?? 0) + 1;
     g.showScores = false;
+    g.board = false;
     g.race = {
       id: crypto.randomUUID().slice(0, 8),
       racers, questions: picks,
@@ -443,11 +470,12 @@ export class GameRoom extends DurableObject {
     if (round.status === "revealed") return;
 
     if (m.t === "buzz" && slide.type === "story" && !round.buzz) {
+      g.board = false; // everyone should see who called it
       round.buzz = pid; // messages are handled one at a time, so the first one in truly wins
       return this.sync();
     }
     // Once someone calls BS, everyone else can back them up for smaller stakes
-    if (m.t === "joinCall" && slide.type === "story" && round.buzz && round.buzz !== pid) {
+    if (m.t === "joinCall" && slide.type === "story" && slide.joinIn && round.buzz && round.buzz !== pid) {
       round.joins = { ...round.joins, [pid]: true };
       return this.sync();
     }
@@ -476,10 +504,62 @@ export class GameRoom extends DurableObject {
     return null;
   }
 
-  fromHost(m) {
+  // ---------- drawing ----------
+  // Each slide keeps its own drawing, and so does the whiteboard.
+
+  // Which drawing belongs on the TV right now
+  surface() {
+    const g = this.game, cover = this.cover();
+    if (g.board) return "board";
+    if (g.race) return "race";
+    if (g.phase === "live") return `slide:${g.slideId}${this.round()?.status === "revealed" ? ":revealed" : ""}`;
+    return cover ? `slide:${cover.id}` : g.phase;
+  }
+  ink(key) {
+    if (!this.inkCache.has(key)) this.inkCache.set(key, this.read(`ink:${key}`) ?? []);
+    return this.inkCache.get(key);
+  }
+  sendInk(only /* one TV, or leave out for all of them */) {
+    const key = this.surface(), message = { t: "inkAll", key, strokes: this.ink(key) };
+    for (const ws of only ? [only] : this.ctx.getWebSockets())
+      if (ws.deserializeAttachment().role === "tv") this.send(ws, message);
+  }
+  drawInk(m, from /* the socket that drew it, which already shows it */) {
+    const key = this.surface();
+    if (m.key !== key) return; // the slide changed mid-stroke
+    const strokes = this.ink(key);
+    if (m.t === "inkUndo") strokes.pop();
+    if (m.t === "inkClear") strokes.length = 0;
+    if (m.t !== "ink") { this.write(`ink:${key}`, strokes); return this.sendInk(); }
+
+    if (!/^(#[0-9a-f]{6}|erase)$/.test(m.c) || !Array.isArray(m.p) || m.p.length > 1000 || m.p.length % 2) return;
+    // Positions run 0 to 1 across the slide, so any screen size lines up
+    const points = m.p.map((n) => Math.round(Math.min(1, Math.max(0, Number(n) || 0)) * 10000) / 10000);
+    const id = clip(m.id, 40);
+    let stroke = strokes.findLast((s) => s.id === id);
+    if (strokes.reduce((sum, s) => sum + s.p.length, 0) + points.length > MAX_INK_POINTS) return;
+    if (!stroke) strokes.push(stroke = { id, c: m.c, w: Math.min(0.1, Math.max(0.001, Number(m.w) || 0.005)), p: [] });
+    stroke.p.push(...points);
+    for (const ws of this.ctx.getWebSockets())
+      if (ws !== from && ws.deserializeAttachment().role === "tv") this.send(ws, { t: "ink", key, id, c: stroke.c, w: stroke.w, p: points });
+    if (m.end) this.write(`ink:${key}`, strokes);
+  }
+
+  fromHost(m, ws) {
     const g = this.game;
+    if (["ink", "inkUndo", "inkClear"].includes(m.t)) return this.drawInk(m, ws);
+    if (m.t === "size") { // the TV reports its size so the remote's preview matches it exactly
+      const tv = { w: wholeNumber(m.w, 300, 8000, 1600), h: wholeNumber(m.h, 200, 5000, 900) };
+      if (g.tv?.w === tv.w && g.tv?.h === tv.h) return;
+      g.tv = tv;
+      return this.sync();
+    }
     // Stops a double-tap, or TV and remote pressed together, from skipping a slide
     if (["next", "skip", "prev"].includes(m.t) && m.step !== this.step()) return;
+    if (g.board && ["next", "skip", "prev", "goto", "scores", "verdict", "redo"].includes(m.t)) {
+      g.board = false; // back to the slide first
+      if (m.t === "next" || m.t === "skip" || m.t === "prev") return this.sync();
+    }
     if (g.race && ["next", "skip", "prev", "goto", "redo", "verdict", "scores"].includes(m.t)) {
       // Next closes a finished speed round and goes back to the slides
       if (m.t !== "next" || !g.race.winner) return;
@@ -506,12 +586,16 @@ export class GameRoom extends DurableObject {
         break;
       case "verdict": { // you rule TRUE or BS from the remote; works again after the reveal to fix a mis-tap
         const round = this.round(), slide = this.slide();
-        if (g.phase !== "live" || !round || m.slide !== slide.id || !["story", "vote"].includes(slide.type)) return;
-        round.lie = !!m.lie;
+        if (g.phase !== "live" || !round || m.slide !== slide.id || !["story", "vote", "choice"].includes(slide.type)) return;
+        if (slide.type === "choice") {
+          if (!Number.isInteger(m.v) || m.v < 0 || m.v >= slide.options.length) return;
+          round.correct = m.v;
+        } else round.lie = !!m.lie;
         this.reveal();
         break;
       }
       case "race": this.startRace(m.pids); break;
+      case "board": g.board = !g.board; g.showScores = false; break;
       case "raceStop": g.race = null; break;
       case "scores": g.showScores = !g.showScores; break;
       case "emotes": g.emotes = !g.emotes; break;
@@ -522,7 +606,7 @@ export class GameRoom extends DurableObject {
       case "mark": { // overrule the automatic scoring for one answer
         const round = g.rounds[g.slideId], slide = this.slide();
         if (round?.status === "revealed" && slide && Object.hasOwn(round.answers, m.pid ?? ""))
-          round.results[m.pid] = { ok: !!m.ok, delta: m.ok ? slide.points : 0 };
+          round.results[m.pid] = { ok: !!m.ok, delta: m.ok ? slide.points : -slide.penalty };
         break;
       }
       case "kick":
@@ -543,7 +627,10 @@ export class GameRoom extends DurableObject {
       case "restart": { // back to the lobby with zero points, everyone stays joined
         const { players, emotes } = g;
         for (const p of Object.values(players)) p.adjust = 0;
-        this.game = { ...newGame(), players, emotes };
+        this.game = { ...newGame(), players, emotes, tv: g.tv };
+        this.sql.exec("DELETE FROM kv WHERE k LIKE 'ink:%'"); // drawings go too
+        this.inkCache.clear();
+        this.lastSurface = null;
         break;
       }
       default: return;
@@ -558,7 +645,7 @@ export class GameRoom extends DurableObject {
   round() { return this.game.rounds[this.game.slideId]; }
   // A plain first slide doubles as the waiting screen
   cover() { return this.game.phase === "lobby" && this.deck[0]?.type === "slide" ? this.deck[0] : null; }
-  step() { return `${this.game.phase}:${this.game.slideId}:${this.round()?.status}${this.game.race ? `:race${this.game.race.id}${this.game.race.winner ? "done" : ""}` : ""}`; }
+  step(withBoard = true) { return `${withBoard && this.game.board ? "board:" : ""}${this.game.phase}:${this.game.slideId}:${this.round()?.status}${this.game.race ? `:race${this.game.race.id}${this.game.race.winner ? "done" : ""}` : ""}`; }
 
   show(slideId) {
     const g = this.game;
@@ -581,6 +668,9 @@ export class GameRoom extends DurableObject {
   // Was it BS? Your live ruling beats what was set in the editor
   isLie(slide, round) { return round?.lie ?? !!slide.lie; }
 
+  // The right option: your live pick on the remote beats the editor. -1 = not picked yet
+  correctOf(slide, round) { return round?.correct ?? slide.correct; }
+
   // Will the next press reveal something, or move on?
   needsReveal() {
     const slide = this.slide(), round = this.round();
@@ -600,46 +690,50 @@ export class GameRoom extends DurableObject {
       g.phase = "live";
       return this.show(first.id);
     }
-    if (!skip && this.needsReveal()) return this.reveal();
+    if (!skip && this.needsReveal()) {
+      const slide = this.slide();
+      if (slide.type === "choice" && this.correctOf(slide, this.round()) < 0) return; // needs your pick on the remote
+      return this.reveal();
+    }
     const following = this.deck[this.index() + 1];
     if (following) this.show(following.id);
     else { g.phase = "end"; g.showScores = false; }
   }
 
   reveal() {
-    const slide = this.slide(), round = this.round(), pts = slide.points;
+    const slide = this.slide(), round = this.round(), pts = slide.points, lose = -slide.penalty;
     const give = (pid, ok, delta) => { round.results[pid] = { ok, delta }; };
     const entries = Object.entries(round.answers);
     const lie = this.isLie(slide, round);
     round.results = {}; // start clean, so changing a ruling re-scores properly
 
     if (slide.type === "story" && round.buzz) {
-      give(round.buzz, lie, lie ? pts : -pts); // caller: win or lose the full points
+      give(round.buzz, lie, lie ? pts : lose);
       for (const pid of Object.keys(round.joins ?? {}))
-        give(pid, lie, (lie ? 1 : -1) * Math.round(pts / 2)); // joined in: win or lose half
+        give(pid, lie, lie ? Math.round(pts / 2) : -Math.round(slide.penalty / 2)); // joined in: half as much
     }
 
     if (slide.type === "vote")
-      for (const [pid, v] of entries) { const ok = v === (lie ? "bs" : "truth"); give(pid, ok, ok ? pts : 0); }
+      for (const [pid, v] of entries) { const ok = v === (lie ? "bs" : "truth"); give(pid, ok, ok ? pts : lose); }
 
     if (slide.type === "choice")
-      for (const [pid, v] of entries) give(pid, v === slide.correct, v === slide.correct ? pts : 0);
+      for (const [pid, v] of entries) { const ok = v === this.correctOf(slide, round); give(pid, ok, ok ? pts : lose); }
 
     if (slide.type === "text") {
       const accepted = slide.accept.map(normalize);
-      for (const [pid, v] of entries) { const ok = accepted.includes(normalize(v)); give(pid, ok, ok ? pts : 0); }
+      for (const [pid, v] of entries) { const ok = accepted.includes(normalize(v)); give(pid, ok, ok ? pts : lose); }
     }
     if (slide.type === "number") {
       const best = Math.min(...entries.map(([, v]) => Math.abs(v - slide.number)));
       for (const [pid, v] of entries) {
         const off = Math.abs(v - slide.number), ok = off === best;
-        give(pid, ok, ok ? (off === 0 ? Math.round(pts * 1.5) : pts) : 0); // spot on earns 50% extra
+        give(pid, ok, ok ? (off === 0 ? Math.round(pts * 1.5) : pts) : lose); // spot on earns 50% extra
       }
     }
     if (slide.type === "order")
       for (const [pid, v] of entries) { // partial credit for each item in the right spot
         const hits = v.filter((shown, spot) => round.shuffle[shown] === spot).length;
-        give(pid, hits === v.length, Math.round((pts * hits) / v.length));
+        give(pid, hits === v.length, hits ? Math.round((pts * hits) / v.length) : lose);
       }
     round.status = "revealed";
   }
@@ -665,7 +759,7 @@ export class GameRoom extends DurableObject {
   answerText(slide, round) {
     switch (slide.type) {
       case "story": case "vote": return this.isLie(slide, round) ? "BS!" : "TRUE";
-      case "choice": return slide.options[slide.correct] ?? "";
+      case "choice": return slide.options[this.correctOf(slide, round)] ?? "Pick it live";
       case "text": return slide.accept[0] ?? "";
       case "number": return String(slide.number);
       case "order": return slide.items.join(" → ");
@@ -699,7 +793,7 @@ export class GameRoom extends DurableObject {
 
     // Safe for everyone: no answers in here
     const common = {
-      t: "state", title: this.title, phase: g.phase, emotes: g.emotes, step: this.step(),
+      t: "state", title: this.title, phase: g.phase, emotes: g.emotes, step: this.step(false),
       number: this.index() + 1, total: this.deck.length,
       msLeft: live && round.deadline && !revealed ? Math.max(0, round.deadline - Date.now()) : null,
       status: live ? round.status : null,
@@ -707,13 +801,13 @@ export class GameRoom extends DurableObject {
       race: this.raceView(),
       joins: live ? Object.keys(round.joins ?? {}) : [], // ids of everyone who backed up the call
       slide: live ? {
-        id: slide.id, type: slide.type, title: slide.title, text: slide.text, photo: slide.photo, full: slide.full, points: slide.points,
+        id: slide.id, type: slide.type, title: slide.title, text: slide.text, photo: slide.photo, full: slide.full, points: slide.points, penalty: slide.penalty, joinIn: slide.joinIn,
         options: slide.options,
         items: slide.type === "order" ? round.shuffle.map((i) => slide.items[i]).filter((x) => x !== undefined) : undefined,
       } : null,
       reveal: revealed ? {
         answer: this.answerText(slide, round), text: slide.reveal, photo: slide.revealPhoto,
-        lie: this.isLie(slide, round), correct: slide.correct, items: slide.items,
+        lie: this.isLie(slide, round), correct: slide.type === "choice" ? this.correctOf(slide, round) : undefined, items: slide.items,
       } : null,
     };
     const answerList = () => live ? Object.entries(round.answers).map(([id, v]) => ({
@@ -721,12 +815,12 @@ export class GameRoom extends DurableObject {
     })) : [];
 
     const cover = this.cover();
-    const tv = { ...common, cover: cover && { id: cover.id, type: "slide", title: cover.title, text: cover.text, photo: cover.photo, full: cover.full }, players, showScores: g.showScores, locked: g.locked, willReveal: this.needsReveal(), answers: revealed ? answerList() : [] };
+    const tv = { ...common, step: this.step(), board: !!g.board, surface: this.surface(), cover: cover && { id: cover.id, type: "slide", title: cover.title, text: cover.text, photo: cover.photo, full: cover.full }, players, showScores: g.showScores, locked: g.locked, willReveal: this.needsReveal(), answers: revealed ? answerList() : [] };
     const following = g.phase === "lobby" ? this.deck[cover ? 1 : 0] : this.deck[this.index() + 1];
     const remote = {
       ...tv, answers: answerList(),
-      secret: live ? { answer: this.answerText(slide, round), reveal: slide.reveal, notes: slide.notes, lie: this.isLie(slide, round) } : null,
-      bankSize: this.bank.length, raceLength: RACE_LENGTH,
+      secret: live ? { answer: this.answerText(slide, round), reveal: slide.reveal, notes: slide.notes, lie: this.isLie(slide, round), correct: slide.type === "choice" ? this.correctOf(slide, round) : undefined } : null,
+      tv: g.tv ?? { w: 1600, h: 900 }, bankSize: this.bank.length, raceLength: RACE_LENGTH,
       upNext: following ? { title: following.title, type: following.type } : null,
       deck: this.deck.map((s) => ({ id: s.id, title: s.title, type: s.type, done: g.rounds[s.id]?.status === "revealed" })),
     };
@@ -749,6 +843,8 @@ export class GameRoom extends DurableObject {
         });
       }
     }
+    // A different slide means a different drawing
+    if (this.surface() !== this.lastSurface) { this.lastSurface = this.surface(); this.sendInk(); }
   }
 
   send(ws, data) {

@@ -111,6 +111,8 @@ h1, h2 { font-family: var(--display); font-weight: 400; line-height: 1.1; text-w
 .opt.right { background: var(--teal); border-color: var(--teal); color: #fff; }
 .opt.right .letter { color: var(--aqua); }
 .opt.wrong { opacity: .5; }
+.slide.pic .opts { grid-template-columns: 1fr; gap: .7vw; }
+.slide.pic .opt { font-size: 1.5vw; padding: .8vw 1vw; }
 .stamp { align-self: flex-start; font: 400 5.4vw/1 var(--display); color: var(--teal); border: .55vw solid; border-radius: 1vw; padding: .8vw 1.6vw; transform: rotate(-4deg); animation: stamp .35s cubic-bezier(.3, 0, .3, 1.4) both; }
 .stamp.bs { color: var(--coral); }
 @keyframes stamp { from { transform: rotate(-14deg) scale(2.6); opacity: 0; } }
@@ -166,6 +168,29 @@ h1, h2 { font-family: var(--display); font-weight: 400; line-height: 1.1; text-w
 .float small { display: block; font: 800 1.1vw Archivo; background: #000b; color: #fff; border-radius: 1vw; padding: .4vw .8vw; margin-top: .5vw; }
 @keyframes rise { 0% { transform: translateY(8vh) scale(.4); opacity: 0; } 12% { transform: none; opacity: 1; } 75% { opacity: 1; } 100% { transform: translateY(-60vh); opacity: 0; } }
 
+/* ---------- drawing ---------- */
+.ink { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.whiteboard { background: #fff; }
+.mirror .stage { touch-action: none; cursor: crosshair; user-select: none; }
+.mirror .stage.enter { animation: none; }
+body.padding { overflow: hidden; }
+.pad { position: fixed; inset: 0; background: var(--sea-deep); z-index: 40; display: flex; flex-direction: column; gap: 8px; padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); }
+.view { flex: 1; min-height: 0; min-width: 0; display: grid; place-items: center; }
+.crop { overflow: hidden; position: relative; border-radius: 6px; }
+.crop iframe { border: 0; position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.padtools { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.padtools button { min-height: 44px; min-width: 44px; border-radius: 10px; background: #ffffff1f; font-weight: 700; font-size: 14px; display: grid; place-items: center; padding: 0 4px; }
+.padtools .swatch { border: 3px solid #ffffff40; }
+.padtools [aria-pressed=true] { box-shadow: 0 0 0 3px var(--aqua); }
+.dot { background: var(--card); border-radius: 50%; }
+.padbar { display: flex; gap: 6px; }
+.padbar .btn { padding: 8px 12px; flex: 1; font-size: 15px; }
+@media (orientation: landscape) {
+  .pad { flex-direction: row; }
+  .padtools { grid-template-columns: 1fr 1fr; align-content: center; }
+  .padbar { flex-direction: column; justify-content: center; } .padbar .btn { flex: none; }
+}
+
 /* ---------- remote and editor ---------- */
 .remote #app, .edit #app { max-width: 720px; margin: 0 auto; padding: 0 16px 40px; height: auto; }
 .nav { display: flex; gap: 6px; padding: 12px 0; align-items: center; flex-wrap: wrap; }
@@ -187,6 +212,10 @@ h1, h2 { font-family: var(--display); font-weight: 400; line-height: 1.1; text-w
 .rulings .btn { color: #fff; font-size: 19px; line-height: 1.2; padding: 10px; }
 .rulings .true { background: var(--teal); } .rulings .bs { background: var(--coral-dark); }
 .rulings [data-planned] { box-shadow: 0 0 0 3px var(--aqua); }
+.rulings.many { grid-template-columns: 1fr 1fr; }
+.rulings.many .btn { font-size: 15px; text-align: left; }
+.rulings.many span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.rulings small:empty { display: none; }
 .rulings small { display: block; font-size: 14px; font-weight: 600; min-height: 1.2em; }
 .tools { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
 .tools .btn { padding: 9px 13px; font-size: 15px; min-height: 44px; }
@@ -213,3 +242,4 @@ h1, h2 { font-family: var(--display); font-weight: 400; line-height: 1.1; text-w
 .adders button { background: var(--pale); border-radius: 11px; padding: 11px 13px; text-align: left; font-weight: 800; }
 .adders small { display: block; font-weight: 500; color: var(--soft); font-size: 14px; }
 @media (prefers-reduced-motion: reduce) { * { animation-duration: .01ms !important; } .float { animation-duration: 3s !important; animation-name: fadeonly; } @keyframes fadeonly { to { opacity: 0; } } }
+.form label.line { display: flex; font-weight: 600; padding: 8px 0; }

@@ -38,6 +38,12 @@ A presentation clicker works too.
 
 After a practice run, press "Restart game" on the remote to clear the points.
 
+## Drawing
+
+- On the remote, tap Draw to get a live copy of the TV you can draw on. Turn your phone sideways for more room.
+- Whiteboard switches the TV to a blank board and back. Each slide and the board keep their own drawing.
+- Restart game erases all drawings.
+
 ## Join question and speed rounds
 
 - Everyone has to get one question about you right before they get in. A miss gives them a different one.

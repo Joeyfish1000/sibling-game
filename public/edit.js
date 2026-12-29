@@ -67,7 +67,7 @@ const HELP = {
   number: "Good for years", order: "Build a timeline", slide: "Words or a photo",
 };
 const blank = (type) => ({
-  id: crypto.randomUUID(), type, title: "", text: "", photo: "", full: false, reveal: "", revealPhoto: "", notes: "", points: type === "story" ? 50 : 100,
+  id: crypto.randomUUID(), type, title: "", text: "", photo: "", full: false, reveal: "", revealPhoto: "", notes: "", points: type === "story" ? 50 : 100, penalty: type === "story" ? 50 : 0, joinIn: true,
   seconds: { choice: 20, vote: 20, text: 30, number: 30, order: 45 }[type] ?? 0,
   ...(type === "story" || type === "vote" ? { lie: false } : {}),
   ...(type === "choice" ? { options: ["", "", "", ""], correct: 0 } : {}),
@@ -79,6 +79,16 @@ function insert(slides) { // goes after the open slide, or at the end
   deck.splice(at < 0 ? deck.length : at + 1, 0, ...slides);
   openId = slides.at(-1).id;
   changed(); draw(true);
+}
+
+// Switches a slide to another kind of question, keeping its picture, title and notes
+function changeType(s, type) {
+  const fresh = blank(type);
+  for (const [key, value] of Object.entries(fresh)) if (s[key] === undefined) s[key] = value;
+  if (type === "choice" && s.options.length < 2) s.options = fresh.options;
+  if (type === "order" && s.items.length < 2) s.items = fresh.items;
+  Object.assign(s, { type, points: fresh.points, penalty: fresh.penalty, seconds: fresh.seconds });
+  changed(); draw();
 }
 
 // Turns pasted lines into questions. See the examples in the box.
@@ -228,20 +238,26 @@ function listField(
     } }, "✕") : null)),
     s[key].length < max ? h("button.mini", { onclick: () => { s[key].push(""); changed(); redraw(); } }, "+ Add line") : "");
   redraw();
-  return holder;
+  if (!radio) return holder;
+  return h("div", {}, holder, h("label.line", {}, h("input", { type: "radio", name: `right-${s.id}`, checked: s.correct === -1, onchange: () => { s.correct = -1; changed(); } }), "I'll pick the right one live, on the remote"));
+}
+
+// A row of buttons for a yes/no setting
+function toggle(s, key, label, on, off) {
+  const seg = h("div.seg");
+  const redraw = () => seg.replaceChildren(...[[false, off], [true, on]].map(([v, text]) =>
+    h("button.mini", { class: !!s[key] === v ? "on" : "", "aria-pressed": String(!!s[key] === v), onclick: () => { s[key] = v; changed(); redraw(); } }, text)));
+  redraw();
+  return h("fieldset", {}, h("legend", {}, label), seg);
 }
 
 function form(s, refreshTitle) {
   const asks = s.type !== "slide";
   return h("div.form", {},
+    h("label", {}, "What happens on this slide?", h("select.field.kind", { onchange: (e) => changeType(s, e.target.value) },
+      Object.keys(HELP).map((type) => h("option", { value: type, selected: s.type === type }, `${TYPE_NAMES[type]}: ${HELP[type].toLowerCase()}`)))),
     input(s, "title", s.type === "vote" ? "Statement" : s.type === "slide" || s.type === "story" ? "Title" : "Question", { after: refreshTitle }),
-    ["slide", "story"].includes(s.type) ? input(s, "text", "Text on the slide", { big: true }) : null,
-    ["slide", "story"].includes(s.type) ? h("fieldset", {}, h("legend", {}, "BS buzzer"), h("div.seg", {},
-      [["slide", "Off"], ["story", "On"]].map(([type, label]) => h("button.mini", { class: s.type === type ? "on" : "", "aria-pressed": String(s.type === type), onclick: () => {
-        if (s.type === type) return;
-        Object.assign(s, { type, points: type === "story" ? 50 : 100, lie: false });
-        changed(); draw();
-      } }, label)))) : null,
+    input(s, "text", "Extra text on the slide", { big: true, help: "Only shows on the TV when the photo isn't filling the screen." }),
     s.type === "story" || s.type === "vote" ? truthField(s) : null,
     s.type === "choice" ? listField(s, "options", "Options (mark the right one)", 6, true) : null,
     s.type === "order" ? listField(s, "items", "Items, in the correct order", 8, false) : null,
@@ -249,13 +265,20 @@ function form(s, refreshTitle) {
       h("span.help", {}, "One per line. The first is shown on the TV. Capitals and punctuation don't matter.")) : null,
     s.type === "number" ? input(s, "number", "Correct number", { type: "number" }) : null,
     photoField(s, "photo", "Photo"),
-    ["slide", "story"].includes(s.type) && s.photo ? h("div.line", {}, h("button.mini", { class: s.full ? "on" : "", "aria-pressed": String(s.full), onclick: (e) => {
-      s.full = !s.full; e.currentTarget.classList.toggle("on", s.full); e.currentTarget.setAttribute("aria-pressed", String(s.full)); changed();
-    } }, "Photo fills the screen")) : null,
+    s.photo ? toggle(s, "full", "How the photo shows", "Fills the screen", "Beside the text") : null,
+    s.photo && s.full && asks ? h("span.help", {}, "The TV shows only the picture until the reveal. Phones show the question and the answers.") : null,
     asks ? input(s, "reveal", "Shown at the reveal", { big: true, help: "What really happened, or the story behind it." }) : null,
     asks ? photoField(s, "revealPhoto", "Proof photo, shown at the reveal") : null,
-    asks ? h("div.pair", {}, input(s, "points", "Points", { type: "number", help: s.type === "story" ? "Won or lost by whoever buzzes. Joining in is worth half." : "" }), s.type !== "story" ? input(s, "seconds", "Timer in seconds", { type: "number", help: "0 for no timer" }) : null) : null,
-    input(s, "notes", "Private notes", { big: true, help: "Only shows on your remote." }));
+    asks ? h("div.pair", {},
+      input(s, "points", "Points for right", { type: "number" }),
+      input(s, "penalty", "Points lost for wrong", { type: "number", help: "0 for no penalty" }),
+      s.type !== "story" ? input(s, "seconds", "Timer in seconds", { type: "number", help: "0 for no timer" }) : null) : null,
+    s.type === "story" ? toggle(s, "joinIn", "When someone calls BS, others can", "Join in for half", "Only watch") : null,
+    input(s, "notes", "Private notes", { big: true, help: "Only shows on your remote." }),
+    h("button.mini.again", { onclick: () => {
+      const { photo, full } = s;
+      openId = s.id; insert([{ ...blank("choice"), photo, full }]); // same picture, new question right after
+    } }, s.photo ? "+ Ask another question on this picture" : "+ Add a question after this"));
 }
 
 // ---------- the page ----------

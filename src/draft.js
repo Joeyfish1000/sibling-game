@@ -1,30 +1,42 @@
-// First draft of the year-in-review deck, exported from the PDF.
+// The year-in-review deck, exported from the PDF. Pictures are in public/img under random names,
+// so nobody can find one before you show it.
 // Loaded into the game once (see loadDraft in game.js). After that, change slides at /edit, not here.
-import p01 from "./draft/p01.webp";
-import p02 from "./draft/p02.webp";
-import p04 from "./draft/p04.webp";
-import p05 from "./draft/p05.webp";
-import p06 from "./draft/p06.webp";
-import p07 from "./draft/p07.webp";
-import p08 from "./draft/p08.webp";
-import p09 from "./draft/p09.webp";
-import p10 from "./draft/p10.webp";
-import p11 from "./draft/p11.webp";
-import p12 from "./draft/p12.webp";
-import p13 from "./draft/p13.webp";
-
-// type "slide" = just a picture. type "story" = the BS buzzer is live.
+//
+// type "slide" = just a picture, "story" = BS buzzer is live, "vote" = everyone votes Truth or BS,
+// "choice" = multiple choice. correct: -1 means you pick the right answer live on the remote.
 export const DRAFT = [
-  { type: "slide", title: "Joseph Kaneski", image: p01 },
-  { type: "slide", title: "Rules", image: p02 },
-  { type: "slide", title: "Closing 2025", image: p04 },
-  { type: "story", title: "October: Haunted House", image: p05 },
-  { type: "story", title: "October: Unfamily Feud", image: p06 },
-  { type: "slide", title: "Photos", image: p07 },
-  { type: "story", title: "December: State Champion", image: p08 },
-  { type: "slide", title: "Our Team (template)", image: p09 },
-  { type: "slide", title: "Portfolio (template)", image: p10 },
-  { type: "slide", title: "Our Performance (template)", image: p11 },
-  { type: "slide", title: "What's Next (template)", image: p12 },
-  { type: "slide", title: "Closing slide (template)", image: p13 },
+  { type: "slide", title: "Joseph Kaneski", photo: "f56dc03d-52b4-4f36-8521-fd278f01892c.webp" },
+  { type: "slide", title: "Rules", photo: "5b293386-1476-4c44-ba56-9da4476c6601.webp" },
+  { type: "slide", title: "Closing 2025", photo: "945efd11-98c6-4407-a631-dd637b2dbd37.webp" },
+  { type: "story", title: "October: Haunted House", photo: "8e873947-ba03-4856-92b9-2375c13c13b4.webp" },
+  { type: "story", title: "October: Unfamily Feud", photo: "37663ade-ea50-48ae-a226-d1224a4a2976.webp" },
+  { type: "slide", title: "Photos", photo: "1b8510dc-3b5f-44bd-bf17-64fbe0035d47.webp" },
+  { type: "story", title: "November: The Mousetrap", photo: "266287be-1e72-49fd-b2dc-bced8c6d72d0.webp" },
+  { type: "slide", title: "Mousetrap photo", photo: "8e797794-668b-49d8-85f1-5e14efa7c7bd.webp" },
+  { type: "story", title: "December: State Champion", photo: "1cc97ccd-4124-4ecc-bab4-28c2384940b4.webp" },
+  { type: "story", title: "January: Mock Trial", photo: "7e02506c-c482-4b2e-9343-9de4957d57da.webp" },
+  { type: "story", title: "February: Hollywood", photo: "4bcd3fd2-338b-48d5-a860-046cd9efe989.webp" },
+  { type: "slide", title: "Band trip photo 1", photo: "d984bb94-94a8-4b0d-bfb2-3516d4da8eb5.webp" },
+  { type: "slide", title: "Band trip photo 2", photo: "ea965bef-0b1a-471c-af3f-b2df687e5928.webp" },
+  { type: "slide", title: "Band trip photo 3", photo: "35ce609e-4d76-4f40-82b0-aed307853d1d.webp" },
+  { type: "slide", title: "Band trip photo 4", photo: "34faa27b-48a5-4397-8dc3-ddff99ff9640.webp" },
+  { type: "slide", title: "Band trip photo 5", photo: "605ebc7b-4378-4b7b-979a-93b8730f2319.webp" },
+  { type: "story", title: "March: New York Museum Thingy", photo: "ea25ab51-6931-4b44-a858-4bca91fc3a88.webp" },
+  { type: "slide", title: "Museum photo", photo: "38748355-1191-412e-861d-6e5e46dc4236.webp" },
+  { type: "story", title: "March: Dog Pound Comp", photo: "af2cd0be-8752-4109-a55f-f81cc8caa85c.webp" },
+  { type: "choice", title: "What did I do in December?", photo: "2f322cdb-5e1a-4d38-8130-b961211ca2be.webp",
+    options: ["Mock trial", "State championship", "Hit a sick move on the dance floor", "Unfamiliar Feud"], correct: -1 },
+  { type: "story", title: "April: First High-Schooler to Win MTF Bracket", photo: "e3de7e11-de3d-4225-ad87-7e52ed5e436b.webp" },
+  { type: "vote", title: "I got prom king", photo: "776c7845-aaff-40b7-be2c-cb20a0cb6184.webp" },
+  { type: "choice", title: "What was on my grad cap?", photo: "a0a0f75c-72aa-4680-baae-8faffdc2c05c.webp",
+    options: ["\"Life is this, I like this\"", "\"New York, New York\"", "\"Everybody wanted to know what I'd do if I didn't win... I guess we will never know\"", "\"I don't play the odds, I play the man\""], correct: -1 },
+  { type: "story", title: "June: I Became a Librarian", photo: "bbf5ec9b-5bce-44f9-a843-1139069723a6.webp" },
+  { type: "story", title: "July: I Became an Adult", photo: "0d415e7f-f9ee-4a3e-973f-1379fa40e004.webp" },
+  { type: "story", title: "August: I Went to Canada", photo: "5da6e0ab-15a2-45a9-8ea6-e18dddc50fee.webp" },
+  { type: "slide", title: "August photos 1", photo: "2c30fba2-a84d-4585-9e15-802e53aa2880.webp" },
+  { type: "slide", title: "August photos 2", photo: "d33addb4-3ec8-47e3-9cc9-c8c69bd679a8.webp" },
+  { type: "story", title: "I Was Given an Edible and Did Not Know", photo: "7b922546-a2b6-4089-8bd8-a5742ba0d906.webp" },
+  { type: "story", title: "September: I Started at AT&T", photo: "06397d70-a53d-4d8a-9a6f-56a8f334d60c.webp" },
+  { type: "story", title: "October: Jess' Wedding", photo: "ab57f385-2507-435a-bd0b-f013a8dd9a15.webp" },
+  { type: "slide", title: "Thank You", photo: "fb173d7d-0370-4c48-bab3-895a052c696f.webp" },
 ];

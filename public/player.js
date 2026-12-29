@@ -105,14 +105,15 @@ function raceScreen(s) {
 function buzzerScreen(s) {
   if (s.buzz?.id === s.me.id) return h("div.mid", {}, h("h1", {}, "You called BS!"), h("p.hint", {}, "Let's see if you're right."));
   if (s.buzz && s.joins.includes(s.me.id)) return h("div.mid", {}, h("h1", {}, `You're in with ${s.buzz.name}`), h("p.hint", {}, "Look at the TV."));
+  if (s.buzz && !s.slide.joinIn) return h("div.mid", {}, h("h1", {}, `${s.buzz.name} called BS!`), h("p.hint", {}, "Look at the TV."));
   if (s.buzz) return h("div.mid", {},
     h("h1", {}, `${s.buzz.name} called BS!`),
     h("p.hint", {}, "Think so too? Join in for smaller stakes, or sit this one out."),
     h("button.buzzer.small", { onclick: () => { navigator.vibrate?.(50); send({ t: "joinCall", slide: s.slide.id }); } }, "I'm in"),
-    h("p.hint", {}, `Right: +${Math.round(s.slide.points / 2)}. Wrong: −${Math.round(s.slide.points / 2)}.`));
+    h("p.hint", {}, `Right: +${Math.round(s.slide.points / 2)}. Wrong: −${Math.round(s.slide.penalty / 2)}.`));
   return h("div.mid", {},
     h("button.buzzer", { "aria-label": "Call BS", onclick: () => { navigator.vibrate?.(80); send({ t: "buzz", slide: s.slide.id }); } }, "BS!"),
-    h("p.hint", {}, `Right: +${s.slide.points}. Wrong: −${s.slide.points}.`));
+    h("p.hint", {}, `Right: +${s.slide.points}. Wrong: −${s.slide.penalty}.`));
 }
 
 function answerScreen(s) {

@@ -2,10 +2,13 @@
 import { h, connect, withLogin, logout, clock, countdown, stayAwake, EMOTES, LETTERS } from "./common.js";
 
 const app = document.getElementById("app");
+// The remote shows a live copy of this page to draw on: /host?mirror
+const mirror = new URLSearchParams(location.search).has("mirror");
+if (mirror) document.documentElement.classList.add("mirror");
 let send, state, lastSlide = "", lastBody = "", lastStep = "", lastBuzz = null, lastRaceSteps = 0, lastRaceWon = false;
 
 // ---------- sound (made in the browser, no files needed) ----------
-let audio, muted = false;
+let audio, muted = mirror;
 const hint = h("div.sound", {}, "Click anywhere for sound");
 function wakeAudio() {
   audio ??= new AudioContext();
@@ -33,7 +36,74 @@ const sounds = {
   pop: () => tone(700, 0, 0.08, "sine", 0.08),
 };
 
-// ---------- drawing ----------
+// ---------- pen ----------
+const canvas = h("canvas.ink"), paper = canvas.getContext("2d");
+let ink = { key: null, strokes: [] }; // the drawing for the slide on screen
+let pen = { c: "#e5484f", w: 0.006 }; // color ("erase" rubs out) and thickness, as a share of the slide's width
+
+function paint(
+  stroke,   // { c, w, p: [x, y, x, y, …] } with positions from 0 to 1
+  from = 0  // first number in p that is new
+) {
+  const { width: W, height: H } = canvas, p = stroke.p;
+  if (!p.length) return;
+  paper.globalCompositeOperation = stroke.c === "erase" ? "destination-out" : "source-over";
+  paper.strokeStyle = stroke.c === "erase" ? "#000" : stroke.c;
+  paper.lineWidth = stroke.w * W; paper.lineCap = paper.lineJoin = "round";
+  const start = Math.max(0, from - 2);
+  paper.beginPath(); paper.moveTo(p[start] * W, p[start + 1] * H);
+  for (let i = start; i < p.length; i += 2) paper.lineTo(p[i] * W, p[i + 1] * H);
+  paper.stroke();
+}
+function repaint() {
+  const stage = app.querySelector(".stage"); if (!stage) return;
+  const scale = Math.min(2, devicePixelRatio || 1);
+  canvas.width = stage.clientWidth * scale; canvas.height = stage.clientHeight * scale; // also clears it
+  if (ink.key === state?.surface) for (const s of ink.strokes) paint(s);
+}
+function addInk(m) {
+  if (m.key !== ink.key) return;
+  let stroke = ink.strokes.findLast((s) => s.id === m.id);
+  if (!stroke) ink.strokes.push(stroke = { id: m.id, c: m.c, w: m.w, p: [] });
+  const from = stroke.p.length;
+  stroke.p.push(...m.p);
+  paint(stroke, from);
+}
+addEventListener("resize", repaint);
+
+// Only in the remote's copy: turns finger movement into strokes
+function enablePen(stage) {
+  let id = null, queue = [], timer;
+  const flush = (end = false) => {
+    clearTimeout(timer); timer = null;
+    if (id && (queue.length || end)) send({ t: "ink", key: ink.key, id, ...pen, p: queue, end });
+    queue = [];
+  };
+  const add = (e) => {
+    const box = stage.getBoundingClientRect(), p = [];
+    for (const point of e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e])
+      p.push((point.clientX - box.left) / box.width, (point.clientY - box.top) / box.height);
+    addInk({ key: ink.key, id, ...pen, p }); // shows instantly here
+    queue.push(...p);
+    if (queue.length > 600) flush(); else timer ??= setTimeout(flush, 40); // about 25 updates a second to the TV
+  };
+  stage.addEventListener("pointerdown", (e) => {
+    if (!e.isPrimary || ink.key !== state?.surface) return;
+    e.preventDefault(); stage.setPointerCapture(e.pointerId);
+    id = crypto.randomUUID().slice(0, 12); add(e);
+  });
+  stage.addEventListener("pointermove", (e) => { if (id && e.isPrimary) add(e); });
+  const stop = (e) => { if (id && e.isPrimary) { flush(true); id = null; } };
+  stage.addEventListener("pointerup", stop);
+  stage.addEventListener("pointercancel", stop);
+}
+if (mirror) addEventListener("message", (e) => { // the remote's color and size buttons
+  if (e.origin !== location.origin) return;
+  if (e.data.pen) pen = e.data.pen;
+  if (e.data.t) send?.({ t: e.data.t, key: ink.key }); // undo or clear
+});
+
+// ---------- slides ----------
 const img = (id, cls = "") => h("img", { src: `/img/${id}`, alt: "", class: cls });
 
 function qr(text) {
@@ -129,6 +199,7 @@ function draw(s) {
   if (!app.querySelector(".stage")) app.replaceChildren(h("div.top"), h("main.stage"), h("div.bar"),
     h("aside.scan", {}, qr(location.origin), h("span", {}, "Scan to join")));
   const [top, stage, bar] = app.children;
+  if (mirror && !stage.dataset.pen) { stage.dataset.pen = "on"; enablePen(stage); }
 
   const waiting = s.phase === "live" && s.status === "open" && !["slide", "story"].includes(s.slide.type);
   top.replaceChildren(
@@ -136,11 +207,12 @@ function draw(s) {
     h("span", {}, waiting ? `${s.players.filter((p) => p.answered).length} of ${s.players.filter((p) => p.online).length} answered` : s.phase === "live" ? `${s.number} / ${s.total}` : ""));
 
   // Redraw the card only when its content changes, so animations don't restart
-  const body = JSON.stringify([s.step, s.slide, s.reveal, s.answers, s.buzz, s.showScores, s.title, s.cover, s.race && [s.race.racers, s.race.winner], ((s.phase !== "live" && !s.cover) || s.showScores) && s.players]);
+  const body = JSON.stringify([s.step, s.slide, s.reveal, s.answers, s.buzz, s.showScores, s.title, s.cover, s.board, s.race && [s.race.racers, s.race.winner], ((s.phase !== "live" && !s.cover) || s.showScores) && s.players]);
   if (body !== lastBody) {
     lastBody = body;
     let view;
-    if (s.race) view = [raceView(s)];
+    if (s.board) view = [h("div.whiteboard")];
+    else if (s.race) view = [raceView(s)];
     else if (s.phase === "lobby") view = [s.cover ? slideView({ slide: s.cover, reveal: null }) : lobby(s)];
     else if (s.phase === "end") view = [board(s, s.players[0] ? "Final scores" : "The end")];
     else view = [
@@ -149,12 +221,14 @@ function draw(s) {
       s.status === "open" ? clock("div.bigclock", s.msLeft) : null,
       s.showScores ? board(s, "Scores") : null,
     ];
-    stage.replaceChildren(...view.filter(Boolean));
+    canvas.hidden = !s.board && (s.showScores || (!!s.buzz && s.status === "open")); // ink stays under pop-ups
+    stage.replaceChildren(...view.filter(Boolean), canvas);
     const current = s.cover ?? s.slide;
-    stage.classList.toggle("bare", !!(!s.race && current?.full && current.photo && !s.reveal && s.phase !== "end")); // picture slides get no card behind them
+    stage.classList.toggle("bare", !!(!s.race && !s.board && current?.full && current.photo && !s.reveal && s.phase !== "end")); // picture slides get no card behind them
     app.classList.toggle("noscan", s.phase === "lobby" && !s.cover && !s.race); // the big QR code is already showing
-    const slideKey = s.race ? s.race.id : `${s.phase}${current?.id}`;
+    const slideKey = s.board ? "board" : s.race ? s.race.id : `${s.phase}${current?.id}`;
     if (slideKey !== lastSlide) { lastSlide = slideKey; stage.classList.remove("enter"); void stage.offsetWidth; stage.classList.add("enter"); }
+    repaint();
   }
 
   // Names pop in one by one without replaying the "calls BS" animation
@@ -177,7 +251,7 @@ function draw(s) {
   if (lastStep && s.step !== lastStep && !s.race && !lastStep.includes(":race")) { if (s.phase === "end") sounds.win(); else if (s.reveal && s.slide.type !== "slide") sounds.reveal(); }
   lastBuzz = s.status === "open" ? s.buzz?.id ?? null : null;
   lastStep = s.step;
-  go.textContent = s.race ? (s.race.winner ? "Back to slides" : "Racing…") : s.phase === "lobby" ? "Start" : s.willReveal ? "Reveal" : "Next ▶";
+  go.textContent = s.board ? "Close whiteboard" : s.race ? (s.race.winner ? "Back to slides" : "Racing…") : s.phase === "lobby" ? "Start" : s.willReveal ? "Reveal" : "Next ▶";
 }
 
 function emote({ e, name }) {
@@ -201,7 +275,7 @@ let idle;
 document.addEventListener("mousemove", () => { controls.classList.remove("idle"); clearTimeout(idle); idle = setTimeout(() => controls.classList.add("idle"), 2200); });
 document.addEventListener("pointerdown", wakeAudio);
 document.addEventListener("keydown", (e) => {
-  if (!send || e.target.matches("input") || e.repeat || e.ctrlKey || e.metaKey) return;
+  if (mirror || !send || e.target.matches("input") || e.repeat || e.ctrlKey || e.metaKey) return;
   wakeAudio();
   const isButton = e.target.matches("button, a");
   // Same keys as PowerPoint, so a presentation clicker works too
@@ -212,11 +286,19 @@ document.addEventListener("keydown", (e) => {
 });
 
 withLogin((token) => {
-  document.body.append(controls, hint);
+  if (!mirror) document.body.append(controls, hint);
   stayAwake();
-  send = connect(() => ({ role: "tv", token }), (m) => {
+  let sent = ""; // screen size last reported
+  const report = () => {
+    const size = `${innerWidth}x${innerHeight}`;
+    if (!mirror && size !== sent) { sent = size; send({ t: "size", w: innerWidth, h: innerHeight }); }
+  };
+  addEventListener("resize", report);
+  send = connect(() => { sent = ""; return { role: "tv", token }; }, (m) => {
+    if (m.t === "ink") addInk(m);
+    if (m.t === "inkAll") { ink = { key: m.key, strokes: m.strokes }; repaint(); }
     if (m.t === "denied") logout();
-    if (m.t === "state") draw(m);
-    if (m.t === "emote") emote(m);
+    if (m.t === "state") { draw(m); report(); if (mirror) parent.postMessage("drawn", location.origin); }
+    if (m.t === "emote" && !mirror) emote(m);
   });
 });

@@ -7,9 +7,6 @@
   // Puts the game on your subdomain. Cloudflare creates the DNS record for you.
   "routes": [{ "pattern": "sibling.kaneski.com", "custom_domain": true }],
 
-  // Lets the code bundle the first-draft slide pictures
-  "rules": [{ "type": "Data", "globs": ["**/*.webp"], "fallthrough": true }],
-
   // Everything in /public is served as a normal web page
   "assets": { "directory": "./public", "binding": "ASSETS" },
 
